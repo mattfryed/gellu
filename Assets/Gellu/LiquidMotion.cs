@@ -20,11 +20,13 @@ namespace Gellu
         readonly Bead[] beads=new Bead[TipCount];
         readonly Drop[] drops=new Drop[DropCount];
         readonly Circulation circulation=new Circulation();
+        readonly LayerMotion layers=new LayerMotion();
         public InnerFlow Interior { get => circulation.Settings; set => circulation.Settings=value; }
         readonly Vector4[] lobes=new Vector4[TipCount], anchors=new Vector4[TipCount], spray=new Vector4[DropCount];
         // Bounded separately so a burst never overwrites an attached bud.
         readonly Vector4[] stems=new Vector4[2];
         readonly Vector4[] dents=new Vector4[DropCount], dropRest=new Vector4[DropCount], dropFlow=new Vector4[DropCount];
+        readonly Vector4[] dropFlight=new Vector4[DropCount];
         int dentCount, freshDrops;
         readonly System.Random random;
         int lastRegion;
@@ -40,6 +42,7 @@ namespace Gellu
         public void Reset()
         {
             circulation.Reset();
+            layers.Reset();
             System.Array.Clear(beads,0,beads.Length);
             System.Array.Clear(drops,0,drops.Length);
             System.Array.Clear(lobes,0,lobes.Length);
@@ -49,6 +52,7 @@ namespace Gellu
             System.Array.Clear(dents,0,dents.Length);
             System.Array.Clear(dropRest,0,dropRest.Length);
             System.Array.Clear(dropFlow,0,dropFlow.Length);
+            System.Array.Clear(dropFlight,0,dropFlight.Length);
             dentCount=freshDrops=0;
             clock=speed=Rebound=0;
             flow=default;
@@ -78,6 +82,7 @@ namespace Gellu
             flow=Vector2.Lerp(flow,Vector2.ClampMagnitude(current*.125f,1),1-Mathf.Exp(-dt*12));
             int steps=Mathf.Max(1,Mathf.CeilToInt(dt*150));
             circulation.Step(dt,steps,flow,spin,rig.Shape.torso);
+            layers.Step(dt,movement,angle,spin,rig);
             float h=dt/steps;
             for(int s=0;s<steps;s++)
             {
@@ -273,7 +278,7 @@ namespace Gellu
                     // Sample the donor even when the bulb extends beyond the
                     // atlas. The release frame freezes these values for flight.
                     var rest=skin.RestPoint(drop.cell);
-                    dropRest[i]=new Vector4(rest.x,rest.y,skin.PaintRank(drop.cell),skin.VisiblePaint);
+                    dropRest[i]=new Vector4(rest.x,rest.y,skin.PaintRank(drop.cell),skin.Coating);
                     if(u<1)
                     {
                         DrawFrom(root,drop.radius,bud*bud*bud*(.65f+.35f*pull),0);
@@ -315,6 +320,11 @@ namespace Gellu
                 float wobble=1+.14f*Mathf.Sin(24*t)*Mathf.Exp(-5*t);
                 float radius=drop.radius*wobble*scale*Mathf.SmoothStep(1,0,(t-.45f)/.55f);
                 spray[i]=new Vector4(p.x,p.y,radius,drop.depth+.82f*t);
+                // The orthographic path above already imitates enlargement.
+                // Give the lens the underlying trajectory and physical radius.
+                // Start depth at zero even on a bud lifted off the front skin.
+                var free=drop.origin+drop.drift*drop.age;
+                dropFlight[i]=new Vector4(free.x,free.y,radius/scale,drop.age*(1.6f+6.8f*t));
             }
         }
 
@@ -325,13 +335,14 @@ namespace Gellu
                 Stems=Shader.PropertyToID("_Stems"),
                 Dents=Shader.PropertyToID("_Dents"), DentCount=Shader.PropertyToID("_DentCount"),
                 DyeFlow=Shader.PropertyToID("_DyeFlow"), DropFlow=Shader.PropertyToID("_DropFlow"),
-                DropRest=Shader.PropertyToID("_DropRest"),
+                DropRest=Shader.PropertyToID("_DropRest"), DropFlight=Shader.PropertyToID("_DropFlight"),
                 BaseInk=Shader.PropertyToID("_BaseInk");
         }
 
         public void Bind(Material field,Color color,float flowAmount,float bounce,bool visible)
         {
             circulation.Bind(field);
+            layers.Bind(field);
             if(freshDrops!=0)
             {
                 var dyeFlow=field.GetVector(Id.DyeFlow);
@@ -341,6 +352,7 @@ namespace Gellu
             }
             field.SetVectorArray(Id.DropFlow,dropFlow);
             field.SetVectorArray(Id.DropRest,dropRest);
+            field.SetVectorArray(Id.DropFlight,dropFlight);
             field.SetInt(Id.DentCount,dentCount);
             if(dentCount>0) field.SetVectorArray(Id.Dents,dents);
             field.SetColor(Id.BaseInk,color.linear);

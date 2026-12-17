@@ -71,9 +71,14 @@ float3 flownDye(float3 baseColor,float pigment,float thickness)
     return lerp(dye,milk,saturate(density*.69));
 }
 
-float3 tornDye(float rank,float amount,float dye)
+// A folded sheet can reveal several coats. The continuous depth blends
+// only adjacent inks, retaining distinct colors as a patch rolls over.
+float3 tornDye(float level,float amount,float dye)
 {
-    return flownDye(paint(rank,amount),dye,.55);
+    float depth=clamp(level,0,ceil(amount));
+    float layer=floor(depth);
+    float3 color=lerp(ink(layer),ink(layer+1),smoothstep(.16,.84,frac(depth)));
+    return flownDye(color,dye,.55);
 }
 
 float pressureAt(float2 uv)

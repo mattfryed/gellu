@@ -6,7 +6,7 @@ namespace Gellu
 {
     // Each cell is anchored in its bone's tangent frame, never in screen space.
     // A single cell is both a damage sample and a draw sample.
-    public sealed class Goop
+    public sealed partial class Goop
     {
         // Keep 60 texels per unit and room for the longest limbs.
         public const int Size = 384;
@@ -17,7 +17,8 @@ namespace Gellu
         {
             public int bone;
             public float along, across, paint;
-            public Vector2 rest;
+            public Vector2 rest, radial;
+            public float seam, recoveredAt;
             public int waveIndex;
             public bool gone;
         }
@@ -34,6 +35,8 @@ namespace Gellu
         readonly float[] weight = new float[Size*Size];
         readonly float[] pigment = new float[Size*Size];
         readonly Vector2[] material = new Vector2[Size*Size];
+        readonly Vector2[] crossSection = new Vector2[Size*Size];
+        readonly Color32[] sectionPixels = new Color32[Size*Size];
         internal readonly PaintWaves waves=new PaintWaves();
         readonly Color32[] pixels = new Color32[Size*Size];
         // A bin covers three atlas texels. Padding keeps the compact kernel
@@ -57,14 +60,6 @@ namespace Gellu
         public float Fit { get; private set; }
         public bool TouchingPickup { get; private set; }
 
-        static float Pattern(float x,float y,int bone)
-        {
-            // Small, continuous patches in material coordinates.
-            float a=x*17+bone*2.51f, b=y*18+bone*4.95f;
-            return Mathf.Sin(a+.85f*Mathf.Cos(b))+Mathf.Cos(b+.59f*Mathf.Sin(a*1.43f))
-                +.48f*Mathf.Sin(a*1.89f+b*1.41f)+.22f*Mathf.Cos(3.16f*b-a*2.64f);
-        }
-
         public Goop()
         {
             var rig = hole;
@@ -83,18 +78,17 @@ namespace Gellu
                 {
                     float x=j*Step, y=k*Step;
                     if (Silhouette.SegmentDistance(x,y,length,0,profile)>0) continue;
-                    points.Add(new Cell {bone=i, along=x, across=y,
-                        paint=Pattern(x,y,i)});
+                    points.Add(new Cell {bone=i, along=x, across=y});
                 }
             }
-            // Rank the noise so half a tier really covers half the material.
-            points.Sort((a,b)=>a.paint.CompareTo(b.paint));
             cells = points.ToArray();
+            arrival=new float[cells.Length];
+            order=new int[cells.Length];
+            rankedTier=-1;
             fromCut=new Vector2[cells.Length];
             toCut=new Vector2[cells.Length];
             impulse=new Vector2[cells.Length];
             Fragments=new CutPaint(cells.Length);
-            for(int i=0; i<cells.Length; i++) cells[i].paint=(i+.5f)/cells.Length;
             OrderGrowth(rig);
             // Store material coordinates once. Edits stretch the same cells,
             // including missing ones, so a cut and its regrowth order survive.
@@ -109,6 +103,7 @@ namespace Gellu
                 float length=1/Mathf.Sqrt(p.z);
                 coordinates[i]=new Vector2((cell.along+p.x)/(length+p.x+p.y),
                     cell.across/Mathf.Max(.00001f,HalfWidth(cell.along,length,p)));
+                BindRadius(ref cell,length,p);
             }
         }
 
@@ -131,7 +126,6 @@ namespace Gellu
                     distance+=1/Mathf.Sqrt(rig.profiles[b].z);
                 }
             }
-            var arrival=new float[cells.Length];
             for(int i=0;i<cells.Length;i++)
             {
                 var c=cells[i];
@@ -179,6 +173,7 @@ namespace Gellu
                 float length=1/Mathf.Sqrt(p.z);
                 cell.along=coordinates[i].x*(length+p.x+p.y)-p.x;
                 cell.across=coordinates[i].y*HalfWidth(cell.along,length,p);
+                BindRadius(ref cell,length,p);
             }
         }
 
@@ -189,14 +184,13 @@ namespace Gellu
             waves.Reset();
             ClearCut();
             CutPoint=default;
-            for (int i=0; i<cells.Length; i++) cells[i].gone=false;
+            for (int i=0; i<cells.Length; i++)
+            {
+                cells[i].gone=false;
+                cells[i].seam=cells[i].recoveredAt=0;
+            }
             reserve=Mathf.Max(0,startingGoop-100)*cells.Length/100f;
-        }
-
-        public void Collect(float units)
-        {
-            reserve+=Mathf.Max(0,units)*cells.Length/100f;
-            growthAmount=0;
+            ResetCoating();
         }
 
         // Ease the available paint over a full beat even for a small nick.
@@ -219,10 +213,10 @@ namespace Gellu
         {
             growthAmount=0;
             int budget=Mathf.Min(Mathf.CeilToInt(Mathf.Clamp01(fraction)*cells.Length),Mathf.FloorToInt(reserve));
-            return Restore(Mathf.Min(budget,Lost));
+            return Restore(Mathf.Min(budget,Lost),false);
         }
 
-        int Restore(int n)
+        int Restore(int n,bool animate=true)
         {
             if(n<=0) return 0;
             // Between impacts the cursor only moves forward, skipping survivors.
@@ -230,6 +224,8 @@ namespace Gellu
             {
                 while(!cells[nextGrowth].gone) nextGrowth++;
                 waves.Restore(cells[nextGrowth].waveIndex);
+                cells[nextGrowth].recoveredAt=animate ? layerClock+RepairLag : 0;
+                if(animate) recoverUntil=layerClock+RepairLag;
                 cells[nextGrowth++].gone=false;
             }
             Lost-=n;
@@ -252,7 +248,7 @@ namespace Gellu
         // in each cell's bone frame so a subsequent pose carries the lip with it.
         void ShapeCut(bool impact)
         {
-            if(impact) Fragments.Form();
+            if(impact) Fragments.Form(front);
             Array.Clear(bins,0,bins.Length);
             Array.Clear(nearCut,0,nearCut.Length);
             for(int i=0;i<cells.Length;i++)
@@ -270,6 +266,7 @@ namespace Gellu
                 if(cells[i].gone)
                 {
                     fromCut[i]=toCut[i]=impulse[i]=default;
+                    cells[i].seam=0;
                     continue;
                 }
                 Vector2 local=Local(cells[i]);
@@ -279,7 +276,7 @@ namespace Gellu
                     Fragments.Attach(local);
                 }
                 var axis=axes[cells[i].bone];
-                var delta=EdgeOffset(local/Pitch,out var pull);
+                var delta=EdgeOffset(local/Pitch,out var pull,out cells[i].seam);
                 toCut[i]=new Vector2(Vector2.Dot(delta,axis),axis.x*delta.y-axis.y*delta.x);
                 if(impact) impulse[i]=new Vector2(Vector2.Dot(pull,axis),axis.x*pull.y-axis.y*pull.x);
             }
@@ -293,9 +290,10 @@ namespace Gellu
 
         static int Bin(float p) => Mathf.Clamp(Mathf.RoundToInt(p)+Grid/2,Reach,Grid-1-Reach);
 
-        Vector2 EdgeOffset(Vector2 p,out Vector2 pull)
+        Vector2 EdgeOffset(Vector2 p,out Vector2 pull,out float seam)
         {
             pull=default;
+            seam=0;
             int cx=Bin(p.x), cy=Bin(p.y);
             if(!nearCut[cy*Grid+cx]) return default;
             float live=0, total=0, severed=0;
@@ -317,6 +315,7 @@ namespace Gellu
                 original+=d*(mass.x+mass.y);
             }
             if(live<=0 || total<=live) return default;
+            seam=Mathf.Clamp01(2.3f*(1-live/total));
             // Only this impact can excite the spring. Old cuts keep their
             // rounded edges but do not twitch when another limb is struck.
             if(severed>0)
@@ -346,6 +345,7 @@ namespace Gellu
 
         void Bind(Silhouette rig)
         {
+            PrepareThickness();
             for (int i=0; i<Silhouette.Count; i++)
             {
                 Vector4 b=rig.bones[i];
@@ -361,7 +361,12 @@ namespace Gellu
             // Stretch paint between the joints while keeping both caps round.
             var scale=extension[p.bone];
             float along=p.along+Mathf.Clamp(p.along,0,scale.x)*scale.y;
-            return origins[p.bone]+new Vector2(v.x*along-v.y*p.across,v.y*along+v.x*p.across);
+            // The opening stays authored at the bare shape. The actual paint
+            // samples move out in their tangent frames as each layer arrives.
+            float h=MaterialThickness(p);
+            along+=p.radial.x*h;
+            float across=p.across+p.radial.y*h;
+            return origins[p.bone]+new Vector2(v.x*along-v.y*across,v.y*along+v.x*across);
         }
 
         public static bool Cuts(Gate gate,float distance)
@@ -383,6 +388,7 @@ namespace Gellu
             int inside=0, live=0, hit=0;
             if(impact) CutPoint=default;
             TouchingPickup=false;
+            float nearest=.19f*.19f;
             if(splat is object) Clear();
             for (int i=0; i<cells.Length; i++)
             {
@@ -390,7 +396,12 @@ namespace Gellu
                 live++;
                 var local=Local(cells[i]);
                 Vector2 q=offset+new Vector2(dir.x*local.x-dir.y*local.y,dir.y*local.x+dir.x*local.y);
-                if(q.sqrMagnitude<.19f*.19f) TouchingPickup=true;
+                if(q.sqrMagnitude<nearest)
+                {
+                    nearest=q.sqrMagnitude;
+                    TouchingPickup=true;
+                    pickupCell=i;
+                }
                 float d=hole.Distance(q)-target.clearance;
                 if(d<=0) inside++;
                 if(!Cuts(target.kind,d)) continue;
@@ -437,14 +448,14 @@ namespace Gellu
             return true;
         }
 
-        public void Raster(Silhouette body,Texture2D texture)
+        public void Raster(Silhouette body,Texture2D texture,Texture2D sections=null)
         {
             Bind(body);
             if(refill) ShapeCut(false);
             Clear();
             for(int i=0;i<cells.Length;i++)
                 if(TrySurfacePoint(i,out var point,out _)) Stamp(point,cells[i]);
-            Upload(texture);
+            Upload(texture,sections);
         }
 
         void Clear()
@@ -452,6 +463,7 @@ namespace Gellu
             Array.Clear(weight,0,weight.Length);
             Array.Clear(pigment,0,pigment.Length);
             Array.Clear(material,0,material.Length);
+            if(ShowingSections) Array.Clear(crossSection,0,crossSection.Length);
         }
 
         void Stamp(Vector2 p,Cell cell)
@@ -459,6 +471,8 @@ namespace Gellu
             float x=p.x*(Size/Span)+Size*.5f-.5f, y=p.y*(Size/Span)+Size*.5f-.5f;
             int cx=(int)(x+.5f), cy=(int)(y+.5f);
             if(cx<2 || cx>=Size-2 || cy<2 || cy>=Size-2) return;
+            bool section=ShowingSections;
+            float repair=section ? Mathf.Clamp01((cell.recoveredAt-layerClock)/RepairLag) : 0;
             for(int j=cy-2;j<=cy+2;j++)
             for(int i=cx-2;i<=cx+2;i++)
             {
@@ -470,25 +484,39 @@ namespace Gellu
                 pigment[k]+=contribution*cell.paint;
                 material[k].x+=contribution*cell.rest.x;
                 material[k].y+=contribution*cell.rest.y;
+                if(section)
+                {
+                    crossSection[k].x+=contribution*cell.seam;
+                    crossSection[k].y+=contribution*repair;
+                }
             }
         }
 
-        void Upload(Texture2D texture)
+        void Upload(Texture2D texture,Texture2D sections=null)
         {
+            bool section=sections is object && ShowingSections;
             for (int i=0;i<pixels.Length;i++)
             {
                 float w=weight[i];
-                if(w<.001f) { pixels[i]=default; continue; }
+                if(w<.001f) { pixels[i]=default; if(section) sectionPixels[i]=default; continue; }
                 // Raw BA encodes rest coordinates weighted by coverage. The
                 // unmodified input and cut copy survive the density blits.
                 byte coverage=(byte)Mathf.Min(255,w*100);
                 float scale=.25f*coverage/w;
-                pixels[i]=new Color32(coverage,(byte)(255*pigment[i]/w),
+                if(section)
+                    sectionPixels[i]=new Color32((byte)(scale*4*crossSection[i].x+.5f),
+                        (byte)(scale*4*crossSection[i].y+.5f),coverage,255);
+                pixels[i]=new Color32(coverage,(byte)(coverage*pigment[i]/w+.5f),
                     (byte)(.5f*coverage+scale*material[i].x+.5f),
                     (byte)(.5f*coverage+scale*material[i].y+.5f));
             }
             texture.SetPixels32(pixels);
             texture.Apply(false);
+            if(section)
+            {
+                sections.SetPixels32(sectionPixels);
+                sections.Apply(false);
+            }
         }
 
         // Query the CPU copy of the drawn skin, never a GPU readback. Used after

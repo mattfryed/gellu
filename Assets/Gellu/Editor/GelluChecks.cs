@@ -74,8 +74,13 @@ namespace Gellu
                 game.movementResponse=new MovementResponse {
                     armBend=.5f,legBend=.75f,headLag=1.25f,torsoBend=1.5f,followThrough=.625f,damping=1.125f
                 };
+                game.goopLayers=new GoopLayers {
+                    thickness=.75f,growTime=1.25f,edgeRoll=1.5f,drift=.5f,secondInk=Color.cyan,
+                    inertia=1.375f,cutCurl=.625f,pickupResponse=1.25f
+                };
                 var fluid=GelluPresets.Capture(game,false);
                 game.internalFlow=new InnerFlow();
+                game.goopLayers=new GoopLayers {thickness=.5f,inertia=0,cutCurl=0,pickupResponse=0};
                 game.flexAmount=.0625f;
                 game.movementResponse=new MovementResponse {armBend=1.25f};
                 game.bounce=.4f;
@@ -91,7 +96,11 @@ namespace Gellu
                     Load(true,copy[slot].data);
                     Check(game.bounce==.4f && game.bodyShape.legs.overallLength==1.3f,"Body preset changed liquid");
                     Check(game.flexAmount==.0625f && game.movementResponse.armBend==1.25f,"Body preset changed movement");
+                    Check(game.goopLayers.thickness==.5f && game.goopLayers.inertia==0 &&
+                        game.goopLayers.cutCurl==0 && game.goopLayers.pickupResponse==0,"Body preset changed goop layers");
                     Load(false,"{\"internalFlow\":{\"strength\":0.5}}");
+                    Check(game.goopLayers.thickness==new GoopLayers().thickness && game.goopLayers.growTime>0,
+                        "Legacy liquid preset lost layer defaults");
                     Check(game.flexAmount==.0625f && game.movementResponse.armBend==1,
                         "Legacy liquid preset changed scene flex or lost movement defaults");
                     Check(game.internalFlow.strength==.5f && game.internalFlow.strandThickness==1 &&
@@ -101,7 +110,16 @@ namespace Gellu
                     Check(old.pigmentDepth==1 && old.currentFold==1 && old.surfaceTension==1 &&
                         old.cutWave==1 && old.regrowthPull==1 && old.fragmentVariation==1 && old.satellites==1,
                         "Old liquid preset lost the defaults for pigment, pressure or fragments");
+                    Load(false,"{\"goopLayers\":{\"thickness\":0.75}}");
+                    Check(game.goopLayers.thickness==.75f && game.goopLayers.inertia==1 &&
+                        game.goopLayers.cutCurl==1 && game.goopLayers.pickupResponse==1,
+                        "Existing goop layer preset lost its thickness or disabled new responses");
                     Load(false,fluid);
+                    var layers=game.goopLayers;
+                    Check(layers.thickness==.75f && layers.growTime==1.25f && layers.edgeRoll==1.5f &&
+                        layers.drift==.5f && layers.secondInk==Color.cyan,"Liquid preset lost layer settings");
+                    Check(layers.inertia==1.375f && layers.cutCurl==.625f && layers.pickupResponse==1.25f,
+                        "Liquid preset lost layer responses");
                     var response=game.movementResponse;
                     Check(game.flexAmount==0 && response.armBend==.5f && response.legBend==.75f &&
                         response.headLag==1.25f && response.torsoBend==1.5f && response.followThrough==.625f &&
@@ -119,6 +137,15 @@ namespace Gellu
                     game.flexAmount=.035f;
                     RenderTexture Draw(Vector3 angle=default,float dt=.05f) => studio.Draw(game,dt,angle,1,96,96);
                     Check(Draw().IsCreated(),"No Edit Mode preview");
+                    Check(!studio.CollectAt(Vector2.zero,17) && studio.Score==100,"A background click added paint");
+                    Check(studio.CollectAt(new Vector2(.5f,.5f),17),"Missed a pickup on the torso");
+                    Draw();
+                    studio.Collect(17);
+                    Draw();
+                    Check(Mathf.Abs(studio.Score-134)<.001f && game.startingGoop==100,"Preview pickup changed scene data or lost goop");
+                    studio.ResetGoop();
+                    Draw(dt:0);
+                    Check(studio.Score==100 && !studio.CutActive,"Preview reset retained a pickup");
                     studio.SetMotion(PreviewMotion.Drag);
                     studio.Drag(Vector2.right*.1f);
                     Draw();
@@ -139,13 +166,83 @@ namespace Gellu
                     studio.Regrow();
                     for(int i=0;i<30;i++) Draw();
                     Check(!studio.CutActive && game.startingGoop==100,"Preview regrowth failed or changed scene data");
+                    studio.SetView(PreviewView.Perspective);
+                    studio.SetMotion(PreviewMotion.Auto);
+                    Draw();
+                    var progress=studio.Progress;
+                    var point=studio.Position;
+                    var score=studio.Score;
+                    studio.SetView(PreviewView.Orthographic);
+                    Draw(dt:0);
+                    studio.SetView(PreviewView.Perspective);
+                    Draw(dt:0);
+                    Check(progress>0 && progress==studio.Progress && point==studio.Position && score==studio.Score,
+                        "Switching lenses changed the paused flight");
+                    studio.SetMotion(PreviewMotion.Drag);
+                    Check(studio.Position==point,"Taking over Auto snapped Gellu to the center");
+                    var drag=new Vector2(.05f,-.02f);
+                    studio.Drag(drag);
+                    Draw(dt:0);
+                    var dragged=point+drag*(2*FlightCamera.HalfHeight(1));
+                    Check(studio.Position==dragged && studio.Progress==progress && studio.Score==score,
+                        "Paused drag missed the pointer or advanced the flight");
+                    studio.SetView(PreviewView.Orthographic);
+                    Draw(dt:0);
+                    Check(studio.Position==dragged,"Switching lenses lost or repeated the drag");
+                    studio.Drag(-drag);
+                    Draw(dt:0);
+                    Check(studio.Position==point && studio.Progress==progress,"Paused orthographic drag failed");
+                    Draw();
+                    Check(studio.Progress>progress && studio.Score==score && studio.Position==point,
+                        "Preview did not resume cleanly");
+                    studio.SetView(PreviewView.Body);
+                    Draw(dt:0);
+                    Check(studio.Position==Vector2.zero,"Body view kept the flight offset");
                 }
+                CheckFlightCamera(obj.GetComponent<Camera>());
             }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(obj);
                 UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene);
             }
+        }
+
+        static void CheckFlightCamera(Camera camera)
+        {
+            var surface=EditorUtility.CreateGameObjectWithHideFlags("Flight test",HideFlags.HideAndDontSave);
+            try
+            {
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(surface,camera.gameObject.scene);
+                camera.transform.rotation=surface.transform.rotation=Quaternion.Euler(90,0,0);
+                var lens=new FlightCamera();
+                foreach(float aspect in new[]{16f/9,4f/3,9f/16})
+                {
+                    camera.aspect=aspect;
+                    float half=FlightCamera.HalfHeight(aspect);
+                    // The same off-center point should cover the same pixel
+                    // at impact, including after switching back to ortho.
+                    foreach(float fov in new[]{25f,40f,70f,0f})
+                    {
+                        bool hybrid=fov>0;
+                        if(hybrid) lens.fieldOfView=fov;
+                        lens.Apply(camera,surface.transform,half,hybrid);
+                        var corner=surface.transform.TransformPoint(new Vector3(.5f,.5f,0));
+                        Vector2 edge=camera.WorldToViewportPoint(corner);
+                        Check(camera.orthographic!=hybrid && (edge-Vector2.one).sqrMagnitude<1e-8f,
+                            "The flight camera cropped or undersized the field");
+                        var point=new Vector3(2,0,-1);
+                        Vector2 expected=new Vector2(1/aspect,-.5f)/half;
+                        Vector2 Project(Vector3 p) => (Vector2)camera.WorldToViewportPoint(p)-Vector2.one*.5f;
+                        Check((Project(point)-expected).sqrMagnitude<1e-8f,"Camera changed alignment at impact");
+                        if(!hybrid) continue;
+                        point.y=-13*lens.tunnelDepth;
+                        Check((Project(point)-expected*lens.Scale(half,1)).sqrMagnitude<1e-8f,
+                            "The tunnel does not match the camera projection");
+                    }
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(surface); }
         }
 
         static void CheckShedding(Material field,Goop goop,Silhouette rig,Texture2D cells)
@@ -251,6 +348,41 @@ namespace Gellu
             goop.Reset();
         }
 
+        static void CheckLayerContact(Texture2D cells)
+        {
+            var rig=new Silhouette();
+            var paint=new Goop();
+            paint.Reset(125);
+            var wall=new Target(Gate.Solid,Pose.Spread,0,0,0,.16f,2);
+            foreach(int limb in new[]{0,3})
+            {
+                // Drain the previous coat, then pay the repair cost exactly.
+                paint.Evaluate(rig,Vector2.right*6,0,wall,true);
+                paint.AdvanceCoating(1);
+                paint.Collect(100-paint.Score);
+                paint.Regrow(1);
+                var tip=rig.bones[Silhouette.TipIndex(limb)];
+                var pickup=new Target(Gate.Pickup,Pose.Spread,tip.z,tip.w,0,0,1);
+                paint.Evaluate(rig,default,0,pickup,true);
+                Check(paint.TouchingPickup,"Missed pickup at a restored tip");
+                paint.Collect(25,true);
+                paint.AdvanceCoating(.25f);
+                paint.Raster(rig,cells);
+                var sample=cells.GetPixelBilinear(.5f+tip.z/Goop.Span,.5f+tip.w/Goop.Span);
+                Check(sample.r>.2f && sample.g/sample.r<.02f,"Coat failed to start at the new pickup");
+            }
+            var motion=new LiquidMotion(482);
+            motion.Reset();
+            float score=paint.Score, reserve=paint.Paint;
+            for(int i=0;i<20;i++)
+            {
+                var step=i<10 ? Vector2.right*.4f : Vector2.zero;
+                motion.Step(.05f,rig,paint,default,0,step,0,1,0,false);
+            }
+            Check(paint.Score==score && paint.Paint==reserve && paint.Lost==0,
+                "Layer slosh changed the pickup budget");
+        }
+
         static void CheckLiquid(Shader shader)
         {
             var field=new Material(shader);
@@ -258,6 +390,7 @@ namespace Gellu
             try
             {
                 Check(field.FindPass("Density")==1 && field.HasProperty("_MainTex"),"Missing liquid filter pass or source");
+                CheckLayerContact(cells);
                 var goop=new Goop();
                 var rig=new Silhouette();
                 var liquid=new LiquidMotion();
@@ -669,13 +802,173 @@ namespace Gellu
             Check(g.Lost==0 && Mathf.Abs(g.Paint-.1f)<.001f,"Full repair lost surplus paint");
         }
 
+        static void CheckLayers()
+        {
+            var g=new Goop();
+            void Advance(int frames,int fps=60)
+            {
+                for(int i=0;i<frames;i++) g.AdvanceCoating(1f/fps);
+            }
+            float sample=-1;
+            foreach(int fps in new[]{20,60,120})
+            {
+                g.Reset(195);
+                Check(Mathf.Abs(g.Coating-.95f)<.0001f,"Starting layer did not reset");
+                float before=g.Coating;
+                g.Collect(17);
+                Check(Mathf.Abs(g.Score-212)<.001f && g.Coating==before,"Pickup failed to separate score and growth");
+                Advance(fps/5,fps);
+                float growing=g.Coating;
+                Check(growing>before && growing<g.VisiblePaint,"Layer failed to spread gradually");
+                if(sample>=0) Check(Mathf.Abs(growing-sample)<.001f,"Layer timing depends on frame rate");
+                sample=growing;
+                g.Collect(6);
+                g.AdvanceCoating(0);
+                Check(g.Coating==growing,"Chained pickup or pause jumped the layer");
+                Advance(3*fps,fps);
+                Check(Mathf.Abs(g.Coating-1.18f)<.0001f && Mathf.Abs(g.Score-218)<.001f,
+                    "Layer rollover lost paint or changed the score");
+            }
+
+            // A cut during growth cancels the pending coat. Only surplus after repair can return.
+            g.Reset();
+            g.Collect(17);
+            Advance(12);
+            Check(g.Coating>0 && g.Coating<.17f,"No intermediate pickup coverage");
+            var wall=new Target(Gate.Solid,Pose.Spread,0,0,0,.16f,2);
+            g.Evaluate(new Silhouette(),Vector2.right*6,0,wall,true);
+            Advance(180);
+            Check(g.Lost>0 && g.Coating<.0001f && Mathf.Abs(g.Score-17)<.001f,"Cut left a stale growing layer");
+            g.Collect(93);
+            Check(g.Coating<.0001f && Mathf.Abs(g.VisiblePaint-.1f)<.0001f,"Repair debt counted toward the layer");
+            g.Grow(1,1);
+            Advance(180);
+            Check(g.Lost==0 && Mathf.Abs(g.Coating-.1f)<.0001f && Mathf.Abs(g.Score-110)<.001f,
+                "Regrowth spent the surplus layer or changed the score");
+        }
+
+        static void CheckLayerDepth()
+        {
+            var g=new Goop();
+            var rig=new Silhouette(Pose.Spread);
+            // Put the base just inside the same opening on every pass.
+            var wall=new Target(Gate.Solid,Pose.Spread,0,0,0,.03f,2);
+            var offset=Vector2.right*.028f;
+            int previous=-1;
+            float fit=2;
+            for(int coats=0;coats<=3;coats++)
+            {
+                float score=100*(1+coats);
+                g.Reset(score);
+                int clipped=g.Evaluate(rig,offset,0,wall);
+                Check(clipped>previous && g.Fit<fit,"An additional coat did not increase physical thickness");
+                Check(coats!=0 || (clipped==0 && g.Fit==1),"Bare body missed the clearance");
+                Check(g.Lost==0 && Mathf.Abs(g.Score-score)<.001f && g.Paint==coats,
+                    "Testing the coated silhouette spent paint");
+                previous=clipped;
+                fit=g.Fit;
+            }
+            Check(g.Evaluate(rig,offset,0,wall,true)==previous && g.Lost==previous,
+                "Impact disagreed with coated fit preview");
+            float damaged=g.Score;
+            Check(g.Regrow(1)==previous && g.Lost==0 && Mathf.Abs(damaged-g.Score)<.001f && g.Paint<3,
+                "Repairing a coated edge spent the wrong reserve");
+            g.Layers.thickness=0;
+            g.Reset(400);
+            Check(g.Evaluate(rig,offset,0,wall,true)==0 && g.Fit==1 && g.Lost==0,
+                "Zero thickness changed bare-body fit or damage");
+        }
+
+        static void CheckLayerMotion()
+        {
+            var lag=new LayerMotion();
+            var rig=new Silhouette();
+            foreach(int fps in new[]{20,60,120})
+            {
+                float dt=1f/fps;
+                lag.Reset();
+                rig.Set(Pose.Spread);
+                lag.Step(dt,default,0,0,rig);
+                for(int i=0;i<fps;i++) lag.Step(dt,Vector2.right*(8*dt),0,0,rig);
+                Check(lag[0].x<0 && lag[1].x<lag[0].x && lag[2].x<lag[1].x && lag[3].x<lag[2].x,
+                    "Outer coats should trail the inner ones");
+                var paused=lag[3];
+                lag.Step(0,default,0,0,rig);
+                Check(lag[3]==paused,"Paused layer drifted");
+                bool overshot=false;
+                for(int i=0;i<3*fps;i++)
+                {
+                    lag.Step(dt,default,0,0,rig);
+                    if(lag[3].x>0) overshot=true;
+                }
+                Check(overshot && lag[3].sqrMagnitude<.00001f,"Coat failed to overshoot or settle on braking");
+                rig.Set(Pose.Squat);
+                float peak=0;
+                for(int i=0;i<fps/2;i++)
+                {
+                    lag.Step(dt,default,0,0,rig);
+                    peak=Mathf.Max(peak,lag[3].w);
+                }
+                Check(peak>0 && peak<=1,"Pose switch failed to stretch the coat");
+                lag.Reset();
+                Check(lag[0]==Vector4.zero && lag[3]==Vector4.zero,"Layer motion survived reset");
+            }
+        }
+
+        static void CheckFlightMotion()
+        {
+            var lens=new FlightCamera();
+            float half=FlightCamera.HalfHeight(16f/9);
+            Check(half==4.6f && FlightCamera.HalfHeight(1)==7.6f,"Changed field framing");
+            Check(lens.Scale(half,0)==1 && lens.Scale(half,1)<1 && lens.Scale(half,2)<lens.Scale(half,1),
+                "Flight depth should recede from a fixed impact plane");
+            var route=Course.Create(37);
+            for(int i=0;i<route.Length-1;i++)
+            {
+                var aim=FlightPath.Project(lens,half,0,route[i].bend,Vector2.one,1);
+                Check(aim==new Vector4(0,0,1,0),"A bank or bend displaced the impact plane");
+                for(int k=1;k<=3;k++)
+                {
+                    var before=FlightPath.Curve(route,i,0,k);
+                    var after=FlightPath.Curve(route,i+1,1,k);
+                    Check(before==after,"An upcoming opening jumped on crossing a gate");
+                }
+            }
+
+            var motion=new FlightMotion();
+            Vector2 reference=default;
+            foreach(int fps in new[]{20,60,120})
+            {
+                float dt=1f/fps;
+                motion.Reset();
+                for(int i=1;i<=fps/2;i++) motion.Step(dt,Vector2.right*(i*6*dt),Vector2.right*(6*dt),default);
+                var held=motion.Offset;
+                float bank=motion.Bank;
+                Check(held.x>0 && bank>0 && bank<=1,"Flight camera did not follow movement");
+                if(fps==20) reference=held;
+                else Check((held-reference).magnitude<.002f,"Camera follow depends on frame rate");
+                motion.Step(0,default,default,default);
+                Check(motion.Offset==held && motion.Bank==bank,"Flight moved while paused");
+                for(int i=0;i<fps;i++) motion.Step(dt,default,default,Vector2.left*4);
+                Check(motion.Bank<0 && motion.Bank>=-1 && motion.Offset.x<0,"Camera did not follow a bend");
+                for(int i=0;i<fps;i++) motion.Step(dt,default,default,default);
+                Check(motion.Offset.magnitude<.001f && Mathf.Abs(motion.Bank)<.001f,"Flight failed to settle");
+                motion.Reset();
+                Check(motion.Offset==Vector2.zero && motion.Bank==0,"Camera drift survived reset");
+            }
+        }
+
         public static void Run()
         {
+            CheckFlightMotion();
             CheckShape();
             CheckProportions();
             CheckBodyMotion();
             CheckReshape();
             CheckRecovery();
+            CheckLayers();
+            CheckLayerDepth();
+            CheckLayerMotion();
             var g = new Goop();
             var body = new Silhouette();
             foreach(float dt in new []{1f/120,1f/60,.075f})

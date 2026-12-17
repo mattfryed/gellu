@@ -5,6 +5,10 @@ float4 _Bones[SEGMENTS], _Profiles[SEGMENTS], _Player, _Hole, _Mark, _Rules, _FX
 float4 _Liquid, _Wind, _BaseInk, _Beads[4], _Anchors[4], _Drops[6];
 float _Crease, _HasCuts, _AtlasScale, _Preview;
 float4 _Masses[5], _Roll;
+float4 _Ink1, _Ink2, _Ink3, _Ink4, _Coat;
+float4 _LayerResponse, _LayerLag[4], _SectionState;
+float4 _Flight; // inverse eye distance, droplet travel, depth to next gate, exit progress
+Texture2D _Sections;
 float2 localPoint(float2 p, float4 frame)
 {
     float2 d=p-frame.xy;
@@ -14,17 +18,24 @@ float3 ink(float tier)
 {
     float n=fmod(tier,5);
     if(n<1) return _BaseInk.rgb;
-    if(n<2) return float3(.98,.77,.012);
-    if(n<3) return float3(.02,.87,.67);
-    if(n<4) return float3(.14,.31,1);
-    return float3(.97,.05,.51);
+    if(n<2) return _Ink1.rgb;
+    if(n<3) return _Ink2.rgb;
+    if(n<4) return _Ink3.rgb;
+    return _Ink4.rgb;
+}
+float coatFront(float rank,float amount)
+{
+    float f=frac(amount);
+    return f-rank+.028*(smoothstep(.94,1,f)+smoothstep(0,.06,f)-1);
+}
+float wetIndex(float rank,float amount)
+{
+    return floor(amount)+smoothstep(-.008,.009,coatFront(rank,amount));
 }
 float3 paint(float rank, float amount)
 {
-    float coverage=frac(amount);
-    float threshold=lerp(-.025,1.025,coverage);
     return lerp(ink(floor(amount)),ink(floor(amount)+1),
-        smoothstep(rank-.025,rank+.025,threshold));
+        smoothstep(-.006,.009,coatFront(rank,amount)));
 }
 float hash21(float2 p)
 {

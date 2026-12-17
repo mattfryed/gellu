@@ -288,6 +288,13 @@ MonoBehaviour:
   startingGoop: 100
   poseTime: 0.16
   flexAmount: 0.035
+  movementResponse:
+    armBend: 1
+    legBend: 1
+    headLag: 1
+    torsoBend: 1
+    followThrough: 1
+    damping: 1
   practice: 1
   target:
     kind: 0
@@ -343,6 +350,18 @@ MonoBehaviour:
       tipRadius: 0.095
       tipTaper: 0.906
       tipCurl: -2.8
+  goopLayers:
+    thickness: 1.241
+    growTime: 1.45
+    edgeRoll: 1.494
+    drift: 1
+    inertia: 1
+    cutCurl: 1
+    pickupResponse: 1
+    firstInk: {r: 0.998, g: 0.898, b: 0.108, a: 1}
+    secondInk: {r: 0.14, g: 0.94, b: 0.839, a: 1}
+    thirdInk: {r: 0.41, g: 0.59, b: 1, a: 1}
+    fourthInk: {r: 0.987, g: 0.248, b: 0.742, a: 1}
   internalFlow:
     strength: 0.786
     circulationSpeed: 0.66
@@ -350,9 +369,19 @@ MonoBehaviour:
     inertia: 1
     viscosity: 1.639
     surfacePush: 1
+    pigmentDepth: 1
+    currentFold: 1
+    surfaceTension: 1
+    cutWave: 1
+    regrowthPull: 1
     cutRecoil: 1
     cutSettleTime: 0.55
+    strandThickness: 1
+    strandElasticity: 1
+    sheddingVariation: 0.85
     clumpAttraction: 1
+    fragmentVariation: 1
+    satellites: 1
     breakawaySpeed: 1
     fragmentLifetime: 1.18
     regrowTime: 1.04

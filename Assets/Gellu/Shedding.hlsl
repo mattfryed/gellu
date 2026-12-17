@@ -2,6 +2,7 @@
 // depth. A zero depth denotes an exposed contour.
 float4 _Stems[2];
 float4 _DropRest[6], _DropFlow[6], _Dents[6];
+float4 _DropFlight[6]; // unprojected center, radius, travel toward the lens
 float _DentCount;
 
 // Signed height and its negative gradient describe the same tension wave.
@@ -73,16 +74,32 @@ float4 shedding(float3 p,bool projected,out float lift,out float3 source)
     return nearest;
 }
 
+// Shared by free droplets and torn paint. Compress travel smoothly as it
+// approaches half the camera distance, so the projection stays below 2x
+// even at the widest lens. The original lifetimes still shrink paint to zero.
+float flightScale(float travel)
+{
+    float z=travel*_Flight.x*_Flight.y;
+    return rcp(1-z*rsqrt(1+4*z*z));
+}
+
 float3 drawDrops(float3 bg,float2 p,float aa,float3x3 rotation)
 {
     [loop] for(int i=0;i<6;i++)
     {
         float4 drop=_Drops[i];
-        float2 v=p-mul(rotation,float3(drop.xy,drop.w)).xy;
-        float edge=length(v)-drop.z;
-        [branch] if(drop.w>=0 && drop.z>0 && edge<aa)
+        if(drop.w<0 || drop.z<=0) continue;
+        float3 sphere=float3(mul(rotation,float3(drop.xy,drop.w)).xy,drop.z);
+        [branch] if(_Flight.x>0 && _Flight.y>0)
         {
-            float2 n=v/drop.z;
+            float4 free=_DropFlight[i];
+            sphere=lerp(sphere,free.xyz,saturate(_Flight.y))*flightScale(free.w);
+        }
+        float2 v=p-sphere.xy;
+        float edge=length(v)-sphere.z;
+        [branch] if(edge<aa)
+        {
+            float2 n=v/sphere.z;
             // The bead carries its own rank, reserve color and release-time
             // pigment. A pickup during flight cannot repaint it.
             float4 rest=_DropRest[i];

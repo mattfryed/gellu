@@ -8,6 +8,7 @@ namespace Gellu
         public Shader fieldShader;
         public TiltInput input=new TiltInput();
         public bool showPose=true;
+        public FlightCamera flightCamera=new FlightCamera();
         [Range(0,1.5f)] public float bendStrength=1;
         [Tooltip("Zero selects a fresh course every run.")] public int seed;
         [Range(100,400)] public int startingGoop=100;
@@ -20,6 +21,7 @@ namespace Gellu
         public Target target=new Target(Gate.Outline,Pose.Straight,1.5f,0,0,.21f,3);
 
         public BodyShape bodyShape=new BodyShape();
+        public GoopLayers goopLayers=new GoopLayers();
         public InnerFlow internalFlow=new InnerFlow();
 
         [Header("Liquid surface")]
@@ -41,6 +43,7 @@ namespace Gellu
         GameObject surface;
         LiquidCanvas canvas;
         readonly BodyMotion bodyMotion=new BodyMotion();
+        readonly FlightPath path=new FlightPath();
         Vector2 position, movement;
         float rotation, clock, change, chordTime, regrowDelay, lastPaint, sampleTimer;
         int index, runSeed;
@@ -59,7 +62,6 @@ namespace Gellu
         void Awake()
         {
             view=GetComponent<Camera>();
-            view.orthographic=true;
             view.clearFlags=CameraClearFlags.SolidColor;
             view.backgroundColor=Color.black;
             transform.SetPositionAndRotation(new Vector3(0,10,0),Quaternion.Euler(90,0,0));
@@ -73,6 +75,7 @@ namespace Gellu
             goop=new Goop();
             ApplyShape();
             ResetRun();
+            FrameCamera();
         }
 
         // OnValidate can run off the main thread during scene deserialization.
@@ -88,9 +91,10 @@ namespace Gellu
             shapeDirty=false;
             liquid.Interior=internalFlow;
             rig.Shape=bodyShape;
+            goop.Layers=goopLayers;
             rig.Set(pose,0,bodyMotion.Sample(rotation,flexAmount,movementResponse));
             goop.Reshape(bodyShape);
-            field.SetVectorArray("_Profiles",goop.hole.profiles);
+            path.SetShape(field,bodyShape);
             sampleTimer=0;
             dirty=true;
         }
@@ -131,11 +135,20 @@ namespace Gellu
             clock=change=rotation=regrowDelay=sampleTimer=chordTime=messageTime=0;
             armed=false;
             bodyMotion.Reset();
+            path.Reset();
             position=movement=default;
             pose=Pose.Spread;
             rig.Set(pose);
             dirty=true;
             input.Clear();
+        }
+
+        bool Perspective => flightCamera.perspective && !Previewing;
+
+        void FrameCamera()
+        {
+            float height=Previewing ? bodyShape.PreviewSize(view.aspect) : FlightCamera.HalfHeight(view.aspect);
+            flightCamera.Apply(view,surface.transform,height,Perspective);
         }
 
         void Update()
@@ -155,15 +168,16 @@ namespace Gellu
                         change-=dt;
                         dirty=true;
                     }
-                    view.orthographicSize=bodyShape.PreviewSize(view.aspect);
-                    surface.transform.localScale=new Vector3(2*view.orthographicSize*view.aspect,2*view.orthographicSize,1);
+                    FrameCamera();
                     DrawField(dt);
                     return;
                 }
             }
 #endif
-            view.orthographicSize=Mathf.Max(4.6f,7.6f/view.aspect);
-            surface.transform.localScale=new Vector3(2*view.orthographicSize*view.aspect,2*view.orthographicSize,1);
+            if(Application.isFocused && input.keyboardPreview &&
+               UnityEngine.InputSystem.Keyboard.current?.pKey.wasPressedThisFrame==true)
+                flightCamera.perspective=!flightCamera.perspective;
+            FrameCamera();
             if(Application.isFocused) Tick(dt);
             DrawField(Application.isFocused ? dt : 0);
         }
@@ -256,11 +270,11 @@ namespace Gellu
                 return;
             }
             float before=goop.Score;
-            float paint=goop.VisiblePaint;
+            float paint=goop.Coating;
             int cut=goop.Evaluate(rig,position,rotation,gate,true,canvas.cells);
-            if(gate.kind==Gate.Pickup && goop.TouchingPickup) goop.Collect(17);
+            if(gate.kind==Gate.Pickup && goop.TouchingPickup) goop.Collect(17,true);
             if((gate.kind==Gate.Outline || gate.kind==Gate.Echo) &&
-                goop.TouchingPickup && cut==0 && goop.Fit>.999f) goop.Collect(6);
+                goop.TouchingPickup && cut==0 && goop.Fit>.999f) goop.Collect(6,true);
             if(cut>0)
             {
                 mark=Frame(position,rotation);
@@ -296,17 +310,17 @@ namespace Gellu
             liquid.Bind(field,baseInk,surfaceFlow,bounce,!Done);
             field.SetFloat("_Preview",Previewing ? 1 : 0);
             var gate=Current;
-            goop.hole.Set(gate.pose);
-            field.SetVectorArray("_Bones",goop.hole.bones);
             field.SetVector("_Player",Frame(position,rotation));
-            field.SetVector("_Hole",Frame(gate.center,gate.angle));
-            var bend=gate.bend*bendStrength;
-            var shift=Course.Projection(bend,Progress);
-            field.SetVector("_Rail",new Vector4(shift.x,shift.y,bend.x,bend.y));
+            FlightPath.BindGate(field,goop.hole,gate,Progress,bendStrength);
+            // Track motion in both modes so a mid-turn switch stays in phase.
+            if(playing) path.Step(dt,position,movement,gate.bend*bendStrength);
+            if(Perspective)
+                path.Bind(field,flightCamera,FlightCamera.HalfHeight(view.aspect),
+                    practice || !playing ? null : run,index,Progress,bendStrength);
+            else field.SetVector("_Flight",Vector4.zero);
             field.SetVector("_Mark",mark);
-            field.SetVector("_Rules",new Vector4((int)gate.kind,gate.clearance,Goop.Band,Goop.Spacing));
             field.SetVector("_FX",new Vector4(goop.Fragments.Active?1:0,lastPaint,goop.Score,goop.Fit));
-            field.SetVector("_Stage",new Vector4(Progress,goop.VisiblePaint,0,phase==Phase.Print?1:0));
+            field.SetVector("_Stage",new Vector4(Progress,goop.Coating,0,phase==Phase.Print?1:0));
         }
 
         void OnGUI()

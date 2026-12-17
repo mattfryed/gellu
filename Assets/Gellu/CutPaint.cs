@@ -9,7 +9,8 @@ namespace Gellu
         const int Capacity=24; // CUT_PATCHES in Breakaway.hlsl
         struct Patch
         {
-            public Vector2 center, root, drift, velocity, axis, rest;
+            public Vector2 center, root, drift, velocity, axis, rest, coatAxis;
+            public float coverage;
             public float radius, rank, squeeze, spring, lifetime, spin, delay, stretchRate;
             public float width, restLength, hold, pinch, bow, form, fleckChance;
             public Vector2 fleck, fleckSpeed;
@@ -20,8 +21,10 @@ namespace Gellu
         readonly Vector2[] mean=new Vector2[Capacity];
         readonly float[] pigment, nearest;
         readonly Vector4[] sums=new Vector4[Capacity];
+        readonly Vector3[] deposit=new Vector3[Capacity];
         readonly Vector4[] bulbs=new Vector4[Capacity], roots=new Vector4[Capacity], shape=new Vector4[Capacity];
         readonly Vector4[] folds=new Vector4[Capacity], flecks=new Vector4[Capacity];
+        readonly Vector4[] layers=new Vector4[Capacity];
         int samplesUsed, count;
         uint seed=3197;
         float age;
@@ -55,7 +58,7 @@ namespace Gellu
             return (seed>>8)*(1f/16777216);
         }
 
-        internal void Form()
+        internal void Form(float front)
         {
             // Farthest-point seeds give even a thin or distant slice a center.
             // Relax the centers twice to collect nearby material into each patch.
@@ -76,6 +79,9 @@ namespace Gellu
                 if(next<0) break;
             }
             System.Array.Clear(mean,0,count);
+            // Use the same coverage threshold as the body. Keep the coated
+            // fraction and its centroid, since a mean rank can erase a seam.
+            System.Array.Clear(deposit,0,count);
             for(int pass=0;pass<2;pass++)
             {
                 System.Array.Clear(sums,0,count);
@@ -90,7 +96,15 @@ namespace Gellu
                         if(d<best) {best=d; winner=j;}
                     }
                     sums[winner]+=new Vector4(p.x,p.y,pigment[i],1);
-                    if(pass==1) mean[winner]+=material[i];
+                    if(pass==1)
+                    {
+                        mean[winner]+=material[i];
+                        if(front>-.008f)
+                        {
+                            float top=Mathf.SmoothStep(0,1,Mathf.InverseLerp(-.008f,.009f,front-pigment[i]));
+                            deposit[winner]+=new Vector3(p.x,p.y,1)*top;
+                        }
+                    }
                 }
                 for(int j=0;j<count;j++)
                 {
@@ -104,6 +118,9 @@ namespace Gellu
                 ref var p=ref patches[j];
                 p.rank=sum.z/Mathf.Max(1,sum.w);
                 p.rest=mean[j]/Mathf.Max(1,sum.w);
+                var paint=deposit[j];
+                p.coverage=paint.z/Mathf.Max(1,sum.w);
+                p.coatAxis=(new Vector2(paint.x,paint.y)-p.center*paint.z).normalized;
                 p.radius=Mathf.Clamp(.0106f*Mathf.Sqrt(sum.w),.024f,.206f);
                 p.root=p.center;
                 nearest[j]=.285f*.285f;
@@ -133,6 +150,10 @@ namespace Gellu
                 var dir=Silhouette.Rotate((away.normalized+.65f*outward).normalized,60*RandomUnit()-30);
                 p.drift=dir*(.51f+.59f*RandomUnit())+outward*.26f;
                 p.axis=dir;
+                // Paint the seam in the rotating patch frame before release.
+                var seam=p.coatAxis;
+                p.coatAxis=seam.sqrMagnitude<.01f ? Vector2.up :
+                    new Vector2(Vector2.Dot(seam,dir),dir.x*seam.y-dir.y*seam.x);
                 p.lifetime=.78f+.22f*RandomUnit();
                 p.delay=.035f*RandomUnit();
                 p.spin=(RandomUnit()-.5f)*3.4f;
@@ -215,6 +236,7 @@ namespace Gellu
             pool.velocity+=exchange*relative;
             pool.drift+=exchange*drift;
             pool.rank+=f*(small.rank-pool.rank);
+            pool.coverage+=f*(small.coverage-pool.coverage);
             pool.rest+=f*(small.rest-pool.rest);
             pool.radius=Mathf.Sqrt(total);
             small.radius*=Mathf.Sqrt(1-fraction);
@@ -301,6 +323,7 @@ namespace Gellu
                 }
                 float stretch=Mathf.Clamp(1+p.squeeze,.63f,1.48f);
                 bulbs[i]=new Vector4(p.center.x,p.center.y,radius,p.rank);
+                layers[i]=new Vector4(p.coatAxis.x,p.coatAxis.y,p.coverage,p.spin);
                 roots[i]=new Vector4(p.root.x,p.root.y,width,p.pinch);
                 shape[i]=new Vector4(p.axis.x,p.axis.y,stretch,p.bow);
                 float heft=Mathf.InverseLerp(.025f,.165f,p.radius);
@@ -322,6 +345,7 @@ namespace Gellu
                 }
             }
             field.SetVectorArray("_Patches",bulbs);
+            field.SetVectorArray("_PatchLayers",layers);
             field.SetVectorArray("_Roots",roots);
             field.SetVectorArray("_Stretch",shape);
             field.SetVectorArray("_Folds",folds);

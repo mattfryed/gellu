@@ -15,8 +15,25 @@ Click the blue triangle for the fit test or the red hexagon to start the timed c
 | Start fit test | Blue triangle | Left click | Space |
 | Start course directly | Red hexagon | Right click | Enter |
 | Retry course | Either button | Either button | Enter |
+| Switch cameras mid-run | | | P |
 
 The firmware sends relative mouse motion. The game subtracts the neutral motion rate, filters it, applies a dead zone and converts it to velocity. There is no raw orientation or freefall channel. Rotation uses angular velocity and holds the last angle when released. Escape releases Unity's cursor lock in the editor. Use the editor Play control to stop.
+
+## Compare cameras
+
+In **Main Camera > Gellu Game > Open Animated Preview**, choose **Perspective** or **Orthographic**. Press **P** in the preview to compare the same bend. Try **Auto**, pause just before a wall arrives and switch cameras. Choose **Body** to go back to the rotating close-up. The flight demo begins at the first bend and loops. It uses seed 1 when **Seed** is zero. It leaves cuts and pickups to the preview controls.
+
+In Play Mode, use **P** with **Input > Keyboard Preview** enabled. The switch preserves your run. **Main Camera > Gellu Game > Flight Camera > Perspective** sets the starting view. Change it in Edit Mode and save the scene to keep it. The original orthographic mode retains the original single-wall projection.
+
+| Flight Camera control | Effect in Perspective |
+| --- | --- |
+| Field Of View | Vertical lens angle. Start at 40°. Wider angles make the approach more dramatic while Gellu stays the same size. |
+| Tunnel Depth | Spacing between openings. A larger value pushes distant walls farther away. |
+| Bank Degrees | Maximum roll of the tunnel on turns. Set to zero to keep it level. |
+| Parallax | Amount the scenery shifts with movement. Set to zero to disable lateral follow. |
+| Droplet Depth | Extra perspective on shedding and cut paint as it approaches the camera. |
+
+The thin cyan or green guide stays at the point of impact. The bright approaching wall meets it at contact. Faint blue openings and tunnel lights show the course ahead. Camera motion and flying paint never enter the damage test.
 
 ## What to test
 
@@ -24,18 +41,18 @@ In practice, edit **Target** on Main Camera while playing. Try 0.2 clearance, th
 
 Move sideways and stop at the screen edge. The limbs should trail, swing forward and settle even if you keep tilting. Fit and cuts follow the bent body. The opening keeps its resting shape.
 
-Hold both buttons to start a 40-event course lasting 88.65 seconds. Follow the progress bar at the top. Clear an outline cleanly while covering its center for 6 goop. Standalone green pickups restore 17. Solid walls remove everything outside. The base tier holds 100. Extra paint restores missing cells first, then colors the surviving body. At zero you lose. The last plane stamps the surviving score. Set **Starting Goop** to 150 to test half a paint tier. **Seed** 0 varies each run. Other values reproduce a route.
+Hold both buttons to start a 40-event course lasting 88.65 seconds. Follow the progress bar at the top. Clear an outline cleanly while covering its center for 6 goop. Standalone green pickups restore 17. Solid walls remove everything outside. The base tier holds 100. Each pickup adds to the score immediately. Paint repairs missing cells first. Every 100 surplus goop adds a coat. At zero you lose. The last plane stamps the surviving score. Set **Starting Goop** to 150 to test half a paint tier. **Seed** 0 varies each run. Other values reproduce a route.
 
 ## Tune the body without a controller
 
 1. In Edit Mode, select **Main Camera > Gellu Game** and click **Open Animated Preview**. Dock the window beside the Inspector.
-2. Try **Straight**, **Squat** and **Spread**. **Still** centers Gellu. Choose **Drag** to move him and release to stop, or **Auto** to repeat starts, turns and stops. **Pause** freezes the motion for tuning. Resume to drag again.
-3. In **Still** or **Auto**, drag to tilt X/Y for a volumetric view. Use Z to turn in plane and scroll to zoom. **Reset View** returns to the centered front view with game shading. Edit **Body Shape**, **Movement Response** and **Internal Flow** in the Inspector. Preview movement, rotation, pose and test damage stay in the window.
+2. Try **Straight**, **Squat** and **Spread**. **Still** centers Gellu. **Auto** repeats starts, turns and stops. In **Perspective** or **Orthographic**, left-drag anywhere on the canvas to take over at Gellu's current position. Release to stop. **Pause** freezes the animation and course while you drag Gellu into place.
+3. In **Body**, choose **Drag** to move Gellu. In **Still** or **Auto**, drag to tilt X/Y for a volumetric view. Use Z to turn in plane and scroll to zoom. **Reset View** returns to the centered front view with game shading. Edit **Body Shape**, **Movement Response**, **Goop Layers** and **Internal Flow** in the Inspector. Preview movement, rotation, pose and test damage stay in the window.
 4. Click **Save Scene** or press **Ctrl+S** to keep these settings as the game's starting values.
 
 ### Save and mix presets
 
-**Body** stores proportions. **Liquid** stores Flex Amount, Movement Response, internal flow, ink, surface flow, bounce and shedding. Loading either leaves the other alone. Try **Compact** and **Long-limbed** with the same liquid.
+**Body** stores proportions. **Liquid** stores Flex Amount, Movement Response, Goop Layers, internal flow, ink, surface flow, bounce and shedding. Loading either leaves the other alone. Try **Compact** and **Long-limbed** with the same liquid.
 
 In either group, click **Add Preset**, enter a name and choose **Save Preset**. To revise a custom preset, select it, adjust the sliders and click **Save Changes**. **Reload** discards slider changes for that group. **Rename** changes the name. Built-ins are read-only.
 
@@ -54,6 +71,23 @@ Presets save to the project even during Play Mode. Unity reverts Inspector edits
 ### Movement response
 
 Use **Liquid > Flex Amount** to scale the whole response. Set it to zero to isolate pose changes and liquid motion. Under **Movement Response**, adjust **Arm Bend**, **Leg Bend**, **Head Lag** and **Torso Bend** independently. Raise **Follow Through** for a stronger swing on sudden stops and reversals. Raise **Damping** to settle faster with less bounce.
+
+### Goop layers
+
+In **Open Animated Preview**, right-click Gellu in front view to add 17 goop where you click. Try the shoulder and the opposite foot. Watch the surface dent, the incoming bead flatten and a ripple travel outward as the pools spread and meet. Z rotation is fine. With X/Y tilt, choose **Reset View** to place pickups or use the toolbar from any angle.
+
+**+17 Goop** adds one pickup. **+100 Goop** adds a full coat on an intact body. Add two coats, switch poses, then try **Test Cut** in **Spread**. Watch the colors curl back at the cut and fold together in the detached pieces. Use **Regrow** or add goop to repair the core before the outer coats return. **Reset Goop** restores **Starting Goop** and clears damage. Preview pickups stay in the window.
+
+Under **Liquid > Goop Layers**, **Thickness** changes Gellu's actual size for fit and cuts. Each coat adds a little less than the last. Openings stay the same size. Set it to zero for the bare body's clearance. The momentary slosh, bead and ripple are visual only.
+
+| Control | What to try |
+| --- | --- |
+| Inertia | Stop or turn in **Auto** and watch the outer coats slide farther than the inner ones. |
+| Pickup Response | Adjust the dent, raised bead and pressure wave on contact. |
+| Cut Curl | Adjust how far each layer peels back to expose the colors underneath. |
+| Grow Time / Drift | Set the seconds for a full coat and the movement of its edge after it settles. |
+| Edge Roll | Shape the shallow dip at the join and the rounded crest on the new coat. At zero, the coat keeps its thickness with a simple transition. |
+| First Ink through Fourth Ink | Set the colors above **Base Ink**. |
 
 ## Internal flow
 

@@ -11,6 +11,7 @@ namespace Gellu
         readonly RenderTexture body=Buffer(), debris=Buffer(), horizontal=Buffer();
         public readonly Texture2D cells=Map(Goop.Size);
         readonly Texture2D cutCopy=Map(Goop.Size), pressure=Map(PaintWaves.Size);
+        readonly Texture2D sections=Map(Goop.Size);
 
         static Texture2D Map(int size) => new Texture2D(size,size,TextureFormat.RGBA32,false,true)
             {wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear,hideFlags=HideFlags.HideAndDontSave};
@@ -27,6 +28,7 @@ namespace Gellu
             field.SetTexture("_MaterialCells",cells);
             field.SetTexture("_CutCells",cutCopy);
             field.SetTexture("_PressureMap",pressure);
+            field.SetTexture("_Sections",sections);
             field.SetFloat("_AtlasScale",1/Goop.Span);
         }
 
@@ -41,13 +43,21 @@ namespace Gellu
 
         public void Draw(Goop goop,Silhouette rig,InnerFlow flow,float dt,bool dirty)
         {
+            dirty |= goop.AdvanceCoating(dt);
+            goop.Layers.Bind(field,goop.CoatSpeed);
             bool active=goop.waves.Step(dt,flow.viscosity,pressure);
             field.SetVector(Exchange,new Vector4(active ? 1 : 0,flow.cutWave,flow.regrowthPull,0));
             goop.Fragments.Step(dt,flow);
             goop.Fragments.Bind(field,flow);
             dirty |= goop.AdvanceCut(dt,flow.cutRecoil,flow.cutSettleTime);
-            if(!dirty && body.IsCreated()) return;
-            goop.Raster(rig,cells);
+            field.SetVector("_SectionState",new Vector4(goop.ShowingSections ? 1 : 0,goop.PeelTime,0,0));
+            if(dirty || !body.IsCreated()) DrawBody(goop,rig);
+            goop.pickups.Bind(field,goop);
+        }
+
+        void DrawBody(Goop goop,Silhouette rig)
+        {
+            goop.Raster(rig,cells,sections);
             Filter(body);
             field.SetFloat("_HasCuts",goop.Lost>0 ? 1 : 0);
             field.SetFloat("_Crease",rig.Shape.torso.limbCrease);
@@ -77,6 +87,7 @@ namespace Gellu
             Release(cells);
             Release(cutCopy);
             Release(pressure);
+            Release(sections);
             Release(horizontal);
             Release(body);
             Release(debris);

@@ -106,6 +106,15 @@ float3 studioVolume(float3 background,float2 plane,float aa)
         float4 bud=shedding(p,false,lift,source);
         [branch] if(body.w<.12)
         {
+            if(_Stage.y>0)
+            {
+                float4 skinData=_Body.SampleLevel(sampler_Body,q*_AtlasScale+.5,0);
+                CoatSurface coat=coatAt(skinData,q);
+                // The cut mask already contains the physical thickness.
+                body.w-=coat.shift+coat.baseRise*(1-_HasCuts*(1-smoothstep(.2,.72,skinData.b)));
+            }
+            float4 poolAtRay;
+            body.w-=absorption(q,poolAtRay).x;
             body.w-=shedResponse(p.xy).x;
             if(_Exchange.x>0) body.w-=.031*clamp(pressureAt(restPoint(q*_AtlasScale+.5)*.25+.5),-1.15,1.15);
         }
@@ -133,24 +142,35 @@ float3 studioVolume(float3 background,float2 plane,float aa)
         float2 q=wavePoint(hit.xy,wave,stream,swell);
         float3 relief=rollingPaint(q+.018*strength*wave);
         float roll=_Roll.x*smoothstep(0,.18,relief.z);
-        float3 n=mul(rotation,gradient);
-        n*=rsqrt(max(1e-6,dot(n,n)));
-        float rim=pow(1-saturate(n.z),1.6);
         float2 slope=roll*.81*relief.xy+strength*(.058*wave+.043*sin(hit.xy*9+wave.yx+_Liquid.x)+.095*_Wind.xy);
         float2 uv=q*_AtlasScale+.5;
         float2 rest=restPoint(uv);
         float4 pressure=exchangeResponse(rest);
         float4 dip=shedResponse(hit.xy);
-        slope+=(pressure.yz+dip.yz)*(1-budMix);
+        float4 data=_Body.SampleLevel(sampler_Body,uv,0);
+        CoatSurface coat=coatAt(data,q);
+        float4 incoming;
+        float4 pickup=absorption(q,incoming);
+        float4 lip=coat.lip;
+        float2 transport;
+        float3 coating=layerStack(q,gradient.xy,paintDistance(data),coat.wet,lip,transport);
+        lip*=(1-budMix)*(1-incoming.w);
+        // A raised edge changes the surface normal even at grazing angles.
+        float3 n=mul(rotation,gradient+float3(lip.xy,0));
+        n*=rsqrt(max(1e-6,dot(n,n)));
+        float rim=pow(1-saturate(n.z),1.6);
+        slope+=(pressure.yz+dip.yz+pickup.yz)*(1-budMix);
+        slope=lerp(slope,incoming.xy,incoming.w);
         n+=mul(rotation,float3(slope,0))*saturate(n.z);
         n*=rsqrt(max(1,dot(n,n)));
         float pool=sin(stream.y*4.5+wave.x*.72+_Liquid.x*1.65)+.66*sin(stream.x*5.1-wave.y-_Liquid.x*1.3);
-        float4 data=_Body.SampleLevel(sampler_Body,uv,0);
-        float rank=lerp(data.g,donor.z,budMix);
-        float pigment=pigmentAt(lerp(rest-.055*dip.yz-.12*pressure.yz,donor.xy,budMix));
-        float3 dye=flownDye(paint(rank,_Stage.y),pigment,lerp(data.a,.32,budMix));
-        float tint=strength*pool*.105+roll*(relief.z-.42)*.17+.045*dip.w+.075*pressure.w+_Roll.z*.118*pigment;
+        float pigment=pigmentAt(lerp(rest-.055*dip.yz-.12*pressure.yz-transport,donor.xy,budMix));
+        coating=lerp(coating,ink(incoming.z),incoming.w);
+        coating=lerp(coating,paint(donor.z,_Stage.y),budMix);
+        float3 dye=flownDye(coating,pigment,lerp(data.a,.32,budMix));
+        float tint=strength*pool*.105+roll*(relief.z-.42)*.17+.045*dip.w+.075*pressure.w+_Roll.z*.118*pigment+pickup.w;
         float3 color=enamel(dye,n.xy,rim,tint,.029+aa*3.6);
+        color=coatLight(color,lip,mul(rotation,float3(lip.xy,0)).xy);
         color+=.014*(hash21(floor(hit.xy*315)+floor(hit.z*315)*float2(11,17))-.5);
         background=lerp(background,color,1-smoothstep(0,aa,closest));
     }

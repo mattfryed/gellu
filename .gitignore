@@ -1,13 +1,58 @@
-/Library/
-/Temp/
-/Obj/
-/Logs/
-/UserSettings/
-/Builds/
+# Keep Assets (including .meta files), Packages and ProjectSettings in Git.
+# Gellu's shared presets live in ProjectSettings/GelluPresets.asset.
+
+# Unity caches and per-user editor state
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/.utmp/
+
+# Build output, profiler snapshots and Unity Recorder exports
+/[Bb]uild/
+/[Bb]uilds/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+/[Cc]aptures/
+/*_BackUpThisFolder_ButDontShipItWithYourGame/
+/*_BurstDebugInformation_DoNotShip/
+/.gradle/
+
+# Standalone builds and package exports saved at the project root
+/*_Data/
+/MonoBleedingEdge/
+/UnityPlayer.dll
+/GameAssembly.dll
+/*.exe
+/*.pdb
+/*.app/
+/*.apk
+/*.aab
+/*.unitypackage
+
+# Generated IDE projects and local workspace settings
 /.vs/
-*.csproj
-*.sln
-*.slnx
-*.user
+/.vscode/
+/.idea/
+/*.csproj
+/*.unityproj
+/*.sln
+/*.slnx
+/*.suo
+/*.user
+/*.userprefs
+/*.pidb
+/*.opendb
+/*.VC.db
+
+# Temporary files, crash reports and OS metadata
+/sysinfo.txt
 *.tmp
 *.log
+*.swp
+*.orig
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini

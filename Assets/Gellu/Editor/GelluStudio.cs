@@ -3,6 +3,7 @@ using UnityEngine;
 namespace Gellu
 {
     internal enum PreviewMotion { Still, Drag, Auto }
+    internal enum PreviewView { Body, Orthographic, Perspective }
 
     internal sealed class GelluStudio : System.IDisposable
     {
@@ -10,6 +11,8 @@ namespace Gellu
         readonly Goop paint=new Goop();
         readonly LiquidMotion motion=new LiquidMotion();
         readonly BodyMotion bodyMotion=new BodyMotion();
+        readonly FlightPath path=new FlightPath();
+        readonly Silhouette opening=new Silhouette();
         readonly Material material;
         readonly LiquidCanvas canvas;
         RenderTexture image;
@@ -17,12 +20,18 @@ namespace Gellu
         Pose pose;
         float change, lastPaint, cutScore;
         bool dirty=true, regrowing;
-        Vector4 mark, player=new Vector4(0,0,1,0);
+        Vector4 mark, view, player=new Vector4(0,0,1,0);
         PreviewMotion travel;
+        PreviewView mode;
+        Target[] course;
+        int courseSeed, gateIndex, firstBend;
+        float gateTime, fitTimer;
         Vector2 drag;
         float travelTime;
         internal Vector2 Position { get; private set; }
         internal float Score => paint.Score;
+        internal bool CanPlacePickup { get; private set; }
+        internal float Progress => course==null ? 0 : gateTime/course[gateIndex].seconds;
 
         internal bool CutActive => paint.Lost>0 || paint.Fragments.Active;
 
@@ -43,14 +52,33 @@ namespace Gellu
             else { rig.Set(pose); motion.Reset(); dirty=true; }
         }
 
+        internal void SetView(PreviewView next)
+        {
+            // Changing lenses keeps the exact same flight, motion and paint.
+            // Returning to the smaller body frame recenters the figure.
+            if(next==PreviewView.Body && mode!=next)
+            {
+                Position=drag=default;
+                travelTime=0;
+                bodyMotion.Reset();
+                motion.Reset();
+                path.Reset();
+                dirty=true;
+            }
+            mode=next;
+        }
+
         internal void SetMotion(PreviewMotion next)
         {
             if(next==travel) return;
             travel=next;
+            // Pick up the current pose, position and momentum without snapping to center.
+            if(next==PreviewMotion.Drag) return;
             travelTime=0;
             Position=drag=default;
             bodyMotion.Reset();
             motion.Reset();
+            path.Reset();
             dirty=true;
         }
 
@@ -76,7 +104,7 @@ namespace Gellu
 
         Vector2 Move(float dt,float size,float aspect,float span)
         {
-            if(travel==PreviewMotion.Still || dt<=0) return default;
+            if(travel==PreviewMotion.Still || (dt<=0 && drag==Vector2.zero)) return default;
             var from=Position;
             float width=size*aspect;
             var room=new Vector2(Mathf.Min(2.7f,Mathf.Max(width-span,width*.29f)),Mathf.Min(1.15f,size*.36f));
@@ -87,6 +115,7 @@ namespace Gellu
             }
             else
             {
+                if(mode!=PreviewView.Body) room=new Vector2(5.36f,2.22f);
                 Position=Vector2.Min(room,Vector2.Max(-room,Position+drag*(2*size)));
                 drag=default;
             }
@@ -105,6 +134,19 @@ namespace Gellu
         {
             paint.Collect(amount);
             regrowing=paint.Lost>0;
+        }
+
+        // Match the last rendered frame's UV and localPoint transforms. A
+        // tilted volume needs a depth hit, so use the toolbar in that view.
+        internal bool CollectAt(Vector2 uv,float amount)
+        {
+            if(!CanPlacePickup) return false;
+            float x=(2*uv.x-1)*view.x-player.x;
+            float y=(2*uv.y-1)*view.y-player.y;
+            var local=new Vector2(x*player.z+y*player.w,y*player.z-x*player.w);
+            if(!paint.CollectAt(local,amount)) return false;
+            regrowing=paint.Lost>0;
+            return true;
         }
 
         internal void Cut()
@@ -128,8 +170,42 @@ namespace Gellu
             // A partial pickup can run out before the repair finishes. Top
             // it up only if needed, otherwise spend the existing reserve.
             float missing=startingGoop-paint.Score;
-            if(missing>0) paint.Collect(missing+.001f);
+            if(missing>0) paint.SupplyRepair(missing+.001f);
             regrowing=true;
+        }
+
+        void BindCourse(GelluGame game,float dt,float size,float angle,Vector2 movement,bool refresh)
+        {
+            // Start at a bend for immediate comparison. A zero seed uses a
+            // repeatable demo route without touching the actual game's seed.
+            if(course==null || courseSeed!=game.seed)
+            {
+                courseSeed=game.seed;
+                course=Course.Create(courseSeed==0 ? 1 : courseSeed);
+                firstBend=Mathf.Max(0,System.Array.FindIndex(course,g=>g.bend!=Vector2.zero));
+                gateIndex=firstBend;
+                gateTime=fitTimer=0;
+                path.Reset();
+            }
+            gateTime+=dt;
+            while(gateTime>=course[gateIndex].seconds)
+            {
+                gateTime-=course[gateIndex].seconds;
+                if(++gateIndex==course.Length) gateIndex=firstBend;
+                fitTimer=0;
+            }
+            var gate=course[gateIndex];
+            fitTimer-=dt;
+            if(fitTimer<=0 || (dt==0 && (refresh || movement!=Vector2.zero)))
+            {
+                // Sample fit only. Passing a gate never cuts or awards goop.
+                paint.Evaluate(rig,Position,angle,gate);
+                fitTimer=.065f;
+            }
+            path.Step(dt,Position,movement,gate.bend*game.bendStrength);
+            FlightPath.BindGate(material,opening,gate,Progress,game.bendStrength);
+            if(mode==PreviewView.Perspective)
+                path.Bind(material,game.flightCamera,size,course,gateIndex,Progress,game.bendStrength);
         }
 
         internal RenderTexture Draw(GelluGame game,float dt,Vector3 angles,float zoom,int width,int height)
@@ -138,6 +214,9 @@ namespace Gellu
             {
                 revision=game.EditRevision;
                 rig.Shape=game.bodyShape;
+                opening.Shape=game.bodyShape;
+                path.SetShape(material,game.bodyShape);
+                paint.Layers=game.goopLayers;
                 paint.Reshape(game.bodyShape);
                 motion.Interior=game.internalFlow;
                 dirty=true;
@@ -148,8 +227,10 @@ namespace Gellu
                 ResetGoop();
             }
             float aspect=width/(float)height;
-            float size=game.bodyShape.PreviewSize(aspect)/zoom;
-            if(travel!=PreviewMotion.Still) size*=1.42f;
+            bool flying=mode!=PreviewView.Body;
+            float size=flying ? FlightCamera.HalfHeight(aspect) : game.bodyShape.PreviewSize(aspect)/zoom;
+            if(flying) angles.x=angles.y=0;
+            else if(travel!=PreviewMotion.Still) size*=1.42f;
             var movement=Move(dt,size,aspect,game.bodyShape.PreviewSize(1)*.87f);
             var axis=Silhouette.Rotate(Vector2.right,angles.z);
             bool turning=player.z!=axis.x || player.w!=axis.y;
@@ -165,20 +246,27 @@ namespace Gellu
             if(regrowing && paint.Grow(dt,game.internalFlow.regrowTime)>0) dirty=true;
             if(paint.Lost==0) regrowing=false;
             canvas.Draw(paint,rig,game.internalFlow,dt,dirty);
-            dirty=false;
             motion.Step(dt,rig,paint,Position,angles.z,movement,0,game.bounce,game.shedding,true);
             motion.Bind(material,game.baseInk,game.surfaceFlow,game.bounce,true);
-            material.SetVectorArray("_Bones",rig.bones);
-            material.SetVectorArray("_Profiles",rig.profiles);
+            if(mode!=PreviewView.Perspective) material.SetVector("_Flight",Vector4.zero);
+            if(flying) BindCourse(game,dt,size,angles.z,movement,dirty);
+            else
+            {
+                material.SetVectorArray("_Bones",rig.bones);
+                material.SetVectorArray("_Profiles",rig.profiles);
+            }
+            dirty=false;
+            material.SetFloat("_Preview",0);
             material.SetVector("_Player",player);
             material.SetVector("_Mark",mark);
-            material.SetVector("_FX",new Vector4(paint.Fragments.Active?1:0,lastPaint,paint.Score,1));
-            material.SetVector("_Stage",new Vector4(1,paint.Coating,0,0));
+            material.SetVector("_FX",new Vector4(paint.Fragments.Active?1:0,lastPaint,paint.Score,flying ? paint.Fit : 1));
+            material.SetVector("_Stage",new Vector4(flying ? Progress : 1,paint.Coating,0,0));
             var rotation=Matrix4x4.Rotate(Quaternion.Euler(angles));
             // Ease into the volumetric lighting over the first few degrees of tilt.
             float tilt=Mathf.SmoothStep(0,1,(1-rotation.m22)*60);
             material.SetMatrix("_StudioRotation",rotation);
-            material.SetVector("_View",new Vector4(size*aspect,size,tilt,0));
+            view=new Vector4(size*aspect,size,tilt,flying ? 1 : 0);
+            material.SetVector("_View",view);
             if(!image || image.width!=width || image.height!=height)
             {
                 if(image) Object.DestroyImmediate(image);
@@ -188,6 +276,7 @@ namespace Gellu
             var previous=RenderTexture.active;
             try { Graphics.Blit(null,image,material,0); }
             finally { RenderTexture.active=previous; }
+            CanPlacePickup=Mathf.Abs(angles.x)<.01f && Mathf.Abs(angles.y)<.01f;
             return image;
         }
 

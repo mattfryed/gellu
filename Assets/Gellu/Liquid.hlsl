@@ -35,6 +35,8 @@ float3 enamel(float3 dye,float2 n,float rim,float tint,float softness)
 }
 
 #include "Pigment.hlsl"
+#include "Coating.hlsl"
+#include "Absorption.hlsl"
 #include "Shedding.hlsl"
 #include "Breakaway.hlsl"
 
@@ -88,6 +90,11 @@ float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa)
     float2 uv=q*_AtlasScale+.5;
     float4 data=_Body.SampleLevel(sampler_Body,uv,0);
     float dist=paintDistance(data);
+    CoatSurface coat=(CoatSurface)0;
+    [branch] if(_Stage.y>0) coat=coatAt(data,q);
+    float4 incoming;
+    float4 pickup=absorption(q,incoming);
+    dist-=coat.shift+pickup.x*smoothstep(.02,.4,data.b);
     float2 rest=q;
     float4 pressure=0;
     [branch] if(data.a>.015)
@@ -113,6 +120,7 @@ float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa)
     {
         float4 drop=_Beads[j];
         float2 v=q-drop.xy;
+        if(drop.z>.005) drop.z+=max(0,coat.baseRise+coat.shift)*smoothstep(.018,.21,data.b)*.72;
         float d=length(v)-drop.z;
         [branch] if(drop.z>.005 && d<.64)
         {
@@ -161,14 +169,29 @@ float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa)
         float2 du=bulk(uv-tap)-bulk(uv+tap);
         float2 dv=bulk(uv-tap.yx)-bulk(uv+tap.yx);
         float2 normal=float2(du.y,dv.y)*3.35+float2(du.x,dv.x)*.38;
+        float4 lip=coat.lip;
+        float2 transport=0;
+        float3 coating=_BaseInk.rgb;
+        [branch] if(_Stage.y>0)
+        {
+            coating=layerStack(q,normal,dist,coat.wet,lip,transport);
+            lip*=(1-strand)*(1-max(budMix,lift))*(1-incoming.w);
+        }
         float roll=_Roll.x*smoothstep(.20,.86,data.b)*smoothstep(0,.18,relief.z);
         normal+=roll*relief.xy*.81;
         normal+=pressure.yz;
         normal=lerp(normal,bulb,blend);
+        normal=(normal+lip.xy)*rsqrt(1+dot(lip.xy,lip.xy));
+        normal+=pickup.yz;
+        normal=lerp(normal,.46*normal+.54*incoming.xy,incoming.w);
         normal+=dip.yz;
         normal=lerp(normal,bud.xy,max(budMix,lift));
         normal+=strength*(.058*wave+.043*sin(local*9+wave.yx+time)+.095*wind);
         normal=screenAxis(normal,_Player);
+        // See a little farther around the paint when Gellu is off axis.
+        // Change the viewing direction for the reflection, never coverage.
+        float2 eyeRay=(_Player.xy+screenAxis(local,_Player))*_Flight.x;
+        normal+=eyeRay*(.36*sqrt(saturate(1-dot(normal,normal))));
         normal=lerp(normal,torn.xy,strand);
         normal*=rsqrt(max(1,dot(normal,normal)));
         float pool=sin(stream.y*4.5+wave.x*.72+time*1.65)+.66*sin(stream.x*5.1-wave.y-time*1.3);
@@ -176,15 +199,17 @@ float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa)
         rim=lerp(rim,saturate(dot(bud.xy,bud.xy)),lift);
         rim=lerp(rim,saturate(dot(normal,normal)),strand*_Tear.y);
         float transfer=max(budMix,lift);
-        rest=lerp(rest-.055*dip.yz-.12*pressure.yz,source.xy,transfer);
+        rest=lerp(rest-.055*dip.yz-.12*pressure.yz-transport,source.xy,transfer);
         float pigment=pigmentAt(rest);
-        float rank=lerp(data.g,source.z,transfer);
-        float3 bodyDye=flownDye(paint(rank,_Stage.y),pigment,lerp(data.a,.32,transfer));
+        coating=lerp(coating,ink(incoming.z),incoming.w);
+        coating=lerp(coating,paint(source.z,_Stage.y),transfer);
+        float3 bodyDye=flownDye(coating,pigment,lerp(data.a,.32,transfer));
         float3 dye=lerp(bodyDye,tornDye(torn.z,_FX.y,tornColor),strand);
         float tint=(strength*pool*.105+roll*(relief.z-.42)*.17+.045*dip.w+.075*pressure.w)
                     *(1-transfer)*(1-strand);
-        tint+=_Roll.z*.118*lerp(pigment,tornColor,strand);
+        tint+=_Roll.z*.118*lerp(pigment,tornColor,strand)+pickup.w*(1-strand);
         float3 c=enamel(dye,normal,rim,tint,.029+aa*3.6);
+        c=coatLight(c,lip,screenAxis(lip.xy,_Player));
         c+=.014*(hash21(floor(local*315))-.5);
         bg=lerp(bg,c,1-smoothstep(-aa,aa,dist));
     }

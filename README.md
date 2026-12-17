@@ -28,16 +28,24 @@ In Play Mode, use **P** with **Input > Keyboard Preview** enabled. The switch pr
 | Flight Camera control | Effect in Perspective |
 | --- | --- |
 | Field Of View | Vertical lens angle. Start at 40°. Wider angles make the approach more dramatic while Gellu stays the same size. |
-| Tunnel Depth | Spacing between openings. A larger value pushes distant walls farther away. |
-| Bank Degrees | Maximum roll of the tunnel on turns. Set to zero to keep it level. |
-| Parallax | Amount the scenery shifts with movement. Set to zero to disable lateral follow. |
+| Plane Spacing | Distance between successive openings. A larger value pushes distant obstacles farther away. |
+| Bank Degrees | Maximum tilt of the planes on turns. Set to zero to keep them level. |
+| Parallax | How much the planes shift as Gellu moves. Set to zero to disable lateral follow. |
 | Droplet Depth | Extra perspective on shedding and cut paint as it approaches the camera. |
 
-The thin cyan or green guide stays at the point of impact. The bright approaching wall meets it at contact. Faint blue openings and tunnel lights show the course ahead. Camera motion and flying paint never enter the damage test.
+The thin cyan or green guide stays at the point of impact. The approaching obstacle meets it at contact. In Perspective, up to three dimmer obstacle planes show the course ahead against a plain dark background. Camera motion and flying paint never enter the damage test.
+
+## Obstacle materials
+
+Use **Main Camera > Gellu Game > Obstacle Materials** with **Perspective** selected. Pause the animated preview during a bend to inspect the glass and the recessed opening. The controls are saved with the scene, independently of body and liquid presets. Orthographic keeps the original flat graphics.
+
+- **Neon Color**, **Glow** and **Glass Reflection** control the illuminated Outline and Echo tubes. The glass spans the cutting band. The light outside it is harmless.
+- **Porcelain Color**, **Wall Thickness**, **Bevel** and **Glaze** control the solid panels. Thickness changes the visible depth of the opening. The back edge stays on the original cutting boundary.
+- In a timed run, a scrape leaves paint on the passing obstacle. Try grazing a wall with one arm. The paint follows the wall as Gellu moves away. The animated preview still leaves cuts to its manual controls.
 
 ## What to test
 
-In practice, edit **Target** on Main Camera while playing. Try 0.2 clearance, then 0.1. The thin guide marks the opening at impact. The approaching contour expands to meet it. Fit reports the fraction of surviving material inside, while outline damage counts only material struck by a line. Try **Echo** to see three damaging offsets. The faint rectangular frames are harmless. Each run shuffles six bends after the intro. Set **Bend Strength** to zero to test the straight version. Toggle **Show Pose** to compare the HUD.
+In practice, edit **Target** on Main Camera while playing. Try 0.2 clearance, then 0.1. The thin guide marks the opening at impact. The approaching contour expands to meet it. Fit reports the fraction of surviving material inside, while outline damage counts only material struck by a line. Try **Echo** to see three damaging offsets. Each run shuffles six bends after the intro. Set **Bend Strength** to zero to test the straight version. Toggle **Show Pose** to compare the HUD.
 
 Move sideways and stop at the screen edge. The limbs should trail, swing forward and settle even if you keep tilting. Fit and cuts follow the bent body. The opening keeps its resting shape.
 

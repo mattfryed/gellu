@@ -248,6 +248,7 @@ namespace Gellu
             canvas.Draw(paint,rig,game.internalFlow,dt,dirty);
             motion.Step(dt,rig,paint,Position,angles.z,movement,0,game.bounce,game.shedding,true);
             motion.Bind(material,game.baseInk,game.surfaceFlow,game.bounce,true);
+            game.obstacleMaterials.Bind(material);
             if(mode!=PreviewView.Perspective) material.SetVector("_Flight",Vector4.zero);
             if(flying) BindCourse(game,dt,size,angles.z,movement,dirty);
             else

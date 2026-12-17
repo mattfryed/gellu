@@ -11,7 +11,9 @@ float gateSegment(float d,float2 p,float4 bone,float4 profile)
 float field(float2 p)
 {
     float d=10;
-    [unroll] for(int i=0;i<SEGMENTS;i++)
+    // The guide and both faces of a porcelain cutout share this walk.
+    // Keep it rolled to avoid tripling the 24-segment shader expansion.
+    [loop] for(int i=0;i<SEGMENTS;i++)
         d=gateSegment(d,p,_Bones[i],_Profiles[i]);
     return d-_Rules.y;
 }
@@ -34,15 +36,7 @@ float3 classicField(float2 p,float aa)
     float edge=max(box.x,box.y);
     float inside=1-smoothstep(-aa,aa,edge);
     float borderLine=1-smoothstep(aa,aa*2,abs(edge));
-    // Expanding plane with a thin projection of the opening at impact.
-    // Faint depth frames show the rail independently of the cutting lines.
-    [unroll] for(int j=1;j<=5;j++)
-    {
-        float depth=(j-t)/5.0;
-        float2 frame=abs(p-_Rail.zw*depth*depth)-float2(7.1,3.98)/(1+.88*depth);
-        float railDistance=abs(max(frame.x,frame.y));
-        c+=float3(.045,.085,.11)*(1-smoothstep(aa,aa*2,railDistance))*sin(depth*3.14159);
-    }
+    // Keep just the boundary of the approaching obstacle plane.
     c+=borderLine*.26+inside*.012;
     if(kind==2 || kind==4)
     {
@@ -70,8 +64,8 @@ float3 classicField(float2 p,float aa)
 
 float4 drawCourse(float2 p,float aa)
 {
-    float3 c;
-    [branch] if(_Flight.x>0) c=tunnelField(p,aa);
+    float3 c,tubeLight=0;
+    [branch] if(_Flight.x>0) c=perspectiveField(p,aa,tubeLight);
     else c=classicField(p,aa);
     float3 white=float3(.84,.87,.87);
     if(_FX.x>0 && _Liquid.w<=0)
@@ -95,6 +89,6 @@ float4 drawCourse(float2 p,float aa)
             step(drops,dotSize)*step(r,1.53)*step(.55,hash21(floor(grid))));
         c=lerp(white,ink(floor(saturate(1-r)*(_FX.z*.01)+.001)),mask);
     }
-    else if(_Liquid.w>0) c=drawLiquid(c,p,aa);
+    else if(_Liquid.w>0) c=drawLiquid(c,p,aa,tubeLight);
     return float4(c,1);
 }

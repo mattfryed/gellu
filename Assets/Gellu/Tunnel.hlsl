@@ -1,6 +1,6 @@
-// Each frame contains the screen center and inverse projected right axis.
-// Frame 4 is the active wall. The far three use the actual upcoming poses.
-float4 _Tunnel[17], _Portals[4], _Panels[4], _FutureBones[3*SEGMENTS];
+// The active obstacle and the three upcoming planes. Each transform
+// contains the screen center and the inverse projected right axis.
+float4 _GateFrames[4], _Portals[4], _Panels[4], _FutureBones[3*SEGMENTS];
 static const float2 aperture=float2(7.1,3.98);
 
 float lineAt(float d,float width,float aa)
@@ -14,61 +14,18 @@ float frameEdge(float2 p)
     return max(edge.x,edge.y);
 }
 
-float echoDistance(float d)
-{
-    return abs(d-min(3,max(0,round(d/_Rules.w)))*_Rules.w);
-}
+#include "ObstacleMaterials.hlsl"
 
-// Unlit tunnel hoops get closer together toward the vanishing point.
-// Interpolate the four longitudinal seams between adjacent cross-sections.
-float3 tunnelWalls(float2 p,float aa)
+float tubeDistance(float d,int kind)
 {
-    float3 c=float3(.003,.006,.013);
-    float2 previous=0;
-    float before=1;
-    [loop] for(int i=0;i<17;i++)
-    {
-        float4 frame=_Tunnel[i];
-        float scale=rsqrt(dot(frame.zw,frame.zw));
-        float2 q=localPoint(p,frame);
-        float edge=frameEdge(q);
-        float depth=_Flight.z+(i-4)*.25;
-        float fog=(1-smoothstep(1.3,4,depth))*smoothstep(-.99,-.15,depth);
-        float d=abs(edge)*scale;
-        float beam=lineAt(d,.006+.003*scale,aa)+.075*exp(-26*d);
-        float strength=(i&3)==0 ? .26 : .09;
-        float2 nearCorner=aperture-abs(q);
-        float corner=1-smoothstep(.06,.37,max(nearCorner.x,nearCorner.y));
-        c+=float3(.16,.46,.68)*fog*(strength+.23*corner)*beam;
-        if(i>0 && before<=0 && edge>0)
-        {
-            float2 at=lerp(previous,q,-before/max(.0001,edge-before));
-            float2 delta=aperture-abs(at);
-            float seam=abs(max(delta.x,delta.y))*scale;
-            float rail=abs(max(delta.x,delta.y)-1.46)*scale;
-            float along=before/(before-edge);
-            float near=depth-.25*(1-along);
-            float light=1-smoothstep(-.1,3.5,near);
-            // Longer seams and short passing lights make speed legible
-            // without adding another outline near the center of the gate.
-            float tick=smoothstep(.60,.98,along)*((i&1)==0 ? 1 : .18);
-            float beamLight=lineAt(rail,.006+tick*.014,aa);
-            float shade=.5+.5*abs(at.y)/aperture.y;
-            c+=float3(.018,.045,.073)*light*shade*(.6+.4*along);
-            c+=float3(.12,.34,.53)*fog*(.55*lineAt(seam,.009,aa)+.12*exp(-3*seam));
-            c+=float3(.18,.58,.86)*fog*((.075+tick*.82)*beamLight+tick*.20*exp(-rail*19));
-        }
-        previous=q;
-        before=edge;
-    }
-    return c;
+    return kind==1 ? d-clamp(round(d/_Rules.w),0,3)*_Rules.w : d;
 }
 
 // All three authored poses share the same bone profiles. Reject empty
 // space before visiting their segments, especially for the smaller gates.
 float futureField(float2 q,float4 panel)
 {
-    if(max(abs(q.x),abs(q.y))>3.2+panel.z) return 10;
+    if(max(abs(q.x),abs(q.y))>3.2+panel.z+(panel.x==1 ? 3*_Rules.w : 0)) return 10;
     float d=10;
     int first=(int)panel.y*SEGMENTS;
     [loop] for(int i=0;i<SEGMENTS;i++)
@@ -83,9 +40,9 @@ float3 distantGates(float3 c,float2 p,float aa)
         float4 panel=_Panels[i];
         int kind=(int)panel.x;
         if(kind<0) continue;
-        float4 frame=_Tunnel[8+i*4];
+        float4 frame=_GateFrames[1+i];
         float2 local=localPoint(p,frame);
-        if(frameEdge(local)>0) continue;
+        if((kind>=2 ? porcelainBorder(local) : frameEdge(local))>0) continue;
         float2 q=localPoint(local,_Portals[i]);
         float footprint=aa*length(frame.zw);
         float depth=_Flight.z+i+1;
@@ -98,9 +55,19 @@ float3 distantGates(float3 c,float2 p,float aa)
         float d=kind==4 ? 10 : futureField(q,panel);
         // A distant solid panel obscures any opening farther away.
         if(kind>=2)
-            c=lerp(c,float3(.062,.145,.221)*fog,smoothstep(-footprint,footprint,d)*saturate(4-depth));
-        float rim=lineAt(d,max(.032,footprint),footprint);
-        c+=float3(.13,.42,.64)*fog*(rim+.13*exp(-9*abs(d)));
+        {
+            float trim=smoothstep(-footprint,.18+footprint,d);
+            float3 panelColor=lerp(float3(.026,.033,.044),_Enamel.rgb*(.62+.024*local.y)*(.42+.58*trim),
+                                   rcp(1+4.7*depth*depth));
+            c=lerp(c,panelColor,smoothstep(-footprint,footprint,d)*saturate(4-depth));
+        }
+        else
+        {
+            float r=abs(tubeDistance(d,kind));
+            float weight=kind==1 && d>.5*_Rules.w ? .35 : 1;
+            float rim=lineAt(r,_Rules.z,footprint);
+            c+=weight*fog*((.38*_Neon.rgb+.08)*rim+.119*_Neon.rgb*_Neon.w*exp(-8*r));
+        }
     }
     return c;
 }
@@ -114,43 +81,57 @@ float3 exitRim(float3 c,float2 p,float aa)
     if(u>=1 || kind<0 || kind>=3) return c;
     float inv=1-.84*u;
     float d=futureField(localPoint(p*inv,_Portals[3]),_Panels[3]);
-    float r=(kind==1 ? echoDistance(d) : abs(d))/inv;
-    float streak=lineAt(r,.031,aa)+.18*exp(-r*13);
+    float r=abs(tubeDistance(d,kind));
     float periphery=smoothstep(.16,1,max(abs(p.x)/aperture.x,abs(p.y)/aperture.y));
-    float strength=abs(d)>.5*_Rules.w ? .32 : 1;
-    return c+float3(.26,.53,.68)*streak*(1-u)*(1-u)*strength*(.14+.86*periphery);
+    float strength=kind==1 && d>.5*_Rules.w ? .43 : 1;
+    float3 tint=kind==2 ? _Enamel.rgb : _Neon.rgb;
+    float width=kind==2 ? _FinishParams.z*.47 : _Rules.z;
+    float streak=lineAt(r,width,aa*inv)+.25*exp(-r*9);
+    c+=(.1+tint)*streak*(1-u)*(1-u)*strength*(.17+.74*periphery);
+    // Only the last actual cut leaves residue. Reproject the frozen atlas
+    // in the departing gate's frame, independently of Gellu's next move.
+    [branch] if(_Stage.z>0 && (kind==2 ? d>0 : r<width+aa*inv))
+    {
+        float2 uv=localPoint(p*inv,_Mark)*_AtlasScale+.5;
+        float4 mark=_Debris.SampleLevel(sampler_Body,uv,0);
+        float wet=smoothstep(.046,.42,mark.b);
+        float edge=kind==2 ? 1-smoothstep(.075,.48,d) : lineAt(r,width,aa*inv);
+        float3 pigment=paint(mark.g,_FX.y)*(.65+.35*wet)+.46*lineAt(mark.b-.30,.09,.08);
+        c=lerp(c,pigment,wet*edge*(1-smoothstep(.28,.95,u)));
+    }
+    return c;
 }
 
-float3 tunnelField(float2 p,float aa)
+float3 perspectiveField(float2 p,float aa,out float3 tubeLight)
 {
-    float3 c=distantGates(tunnelWalls(p,aa),p,aa);
+    tubeLight=0;
+    float3 c=distantGates(float3(.004,.005,.009),p,aa);
     int kind=(int)_Rules.x;
-    float4 frame=_Tunnel[4];
+    float4 frame=_GateFrames[0];
     float scale=rsqrt(dot(frame.zw,frame.zw));
     float2 local=localPoint(p,frame);
     float2 q=localPoint(local,_Hole);
     float box=frameEdge(local)*scale;
     float inside=1-smoothstep(-aa,aa,box);
-    float t=_Stage.x;
-    float light=.34+.66*t;
-    float3 white=float3(.83,.93,.98);
     float wallD=kind>=3 ? 10 : field(q);
+    float pixel=aa/scale;
     if(kind==2 || kind==4)
     {
-        float wall=kind==4 ? 1 : smoothstep(-aa,aa,wallD*scale);
-        float3 plate=lerp(float3(.38,.58,.7),white,.38+.49*t+.12*local.y/aperture.y);
-        plate*=.85+.15*smoothstep(0,.13,wallD);
-        c=lerp(c,plate*light,inside*wall);
+        // Intersect the same camera ray with the front and rear surfaces.
+        // Only a solid cutout needs a second sample of the opening.
+        float2 nearPoint=p*(1-_FinishParams.y*_Flight.x*scale);
+        float frontD=kind==2 ? field(localPoint(localPoint(nearPoint,frame),_Hole)) : 10;
+        c=porcelain(c,p,local,wallD,frontD,pixel,_Flight.z);
     }
-    c+=float3(.24,.56,.72)*lineAt(box,.014,aa)*light;
-    if(kind<3)
+    else if(kind<2)
     {
-        float dist=kind==1 ? echoDistance(wallD) : abs(wallD);
-        float band=kind==2 ? .018 : _Rules.z;
-        float primary=abs(wallD)<_Rules.w*.5 ? 1 : .33;
-        float coverage=lineAt(dist*scale,band*scale,aa);
-        c+=white*(.14*exp(-dist*scale*12)*inside*primary*light);
-        c=lerp(c,white*primary*(.55+.45*t),inside*coverage);
+        float dist=tubeDistance(wallD,kind);
+        float primary=kind==1 && wallD>.5*_Rules.w ? .52 : 1;
+        float power=primary/(1+1.85*_Flight.z*_Flight.z);
+        float3 tube=glassTube(c,p,dist,gateNormal(p,wallD),pixel,power);
+        c=lerp(c,tube,inside);
+        float separation=1+7*dist*dist+65*_Flight.z*_Flight.z;
+        tubeLight=_Neon.rgb*(_Neon.w*power*inside/separation);
     }
     if(kind==3 || kind<2)
     {
@@ -167,8 +148,11 @@ float3 tunnelField(float2 p,float aa)
         float3 guide=_FX.w>=.99999 ? float3(.06,1,.47) : float3(.17,.69,.86);
         // A fine dark keyline preserves the impact silhouette against
         // white walls and across the echo bands.
-        c=lerp(c,float3(.002,.014,.022),.86*lineAt(d,max(.030,2.35*aa),aa));
-        c=lerp(c,guide,lineAt(d,max(.013,aa),aa));
+        // As the guide meets the neon, keep fit feedback in the core but
+        // drop the keyline so it cannot black out the glowing tube.
+        float visibility=kind==2 ? 1 : smoothstep(.006,.075,_Flight.z);
+        c=lerp(c,float3(.002,.014,.022),.86*visibility*lineAt(d,max(.030,2.35*aa),aa));
+        c=lerp(c,guide,lerp(.46,1,visibility)*lineAt(d,max(.013,aa),aa));
     }
     return c;
 }

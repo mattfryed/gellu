@@ -9,6 +9,7 @@ namespace Gellu
         public TiltInput input=new TiltInput();
         public bool showPose=true;
         public FlightCamera flightCamera=new FlightCamera();
+        public ObstacleMaterials obstacleMaterials=new ObstacleMaterials();
         [Range(0,1.5f)] public float bendStrength=1;
         [Tooltip("Zero selects a fresh course every run.")] public int seed;
         [Range(100,400)] public int startingGoop=100;
@@ -47,7 +48,7 @@ namespace Gellu
         Vector2 position, movement;
         float rotation, clock, change, chordTime, regrowDelay, lastPaint, sampleTimer;
         int index, runSeed;
-        bool armed, dirty, captured, resuming;
+        bool armed, dirty, captured, resuming, paintOnGate;
         float messageTime, scoreChange;
         Vector4 mark;
         Target[] run;
@@ -133,7 +134,7 @@ namespace Gellu
             liquid.Reset();
             index=0;
             clock=change=rotation=regrowDelay=sampleTimer=chordTime=messageTime=0;
-            armed=false;
+            armed=paintOnGate=false;
             bodyMotion.Reset();
             path.Reset();
             position=movement=default;
@@ -272,6 +273,7 @@ namespace Gellu
             float before=goop.Score;
             float paint=goop.Coating;
             int cut=goop.Evaluate(rig,position,rotation,gate,true,canvas.cells);
+            paintOnGate=cut>0;
             if(gate.kind==Gate.Pickup && goop.TouchingPickup) goop.Collect(17,true);
             if((gate.kind==Gate.Outline || gate.kind==Gate.Echo) &&
                 goop.TouchingPickup && cut==0 && goop.Fit>.999f) goop.Collect(6,true);
@@ -308,6 +310,7 @@ namespace Gellu
                 liquid.Step(dt,rig,goop,position,rotation,playing ? movement : default,
                     playing && dt>0 ? input.Spin/dt : 0,bounce,shedding,playing || Previewing);
             liquid.Bind(field,baseInk,surfaceFlow,bounce,!Done);
+            obstacleMaterials.Bind(field);
             field.SetFloat("_Preview",Previewing ? 1 : 0);
             var gate=Current;
             field.SetVector("_Player",Frame(position,rotation));
@@ -320,7 +323,7 @@ namespace Gellu
             else field.SetVector("_Flight",Vector4.zero);
             field.SetVector("_Mark",mark);
             field.SetVector("_FX",new Vector4(goop.Fragments.Active?1:0,lastPaint,goop.Score,goop.Fit));
-            field.SetVector("_Stage",new Vector4(Progress,goop.Coating,0,phase==Phase.Print?1:0));
+            field.SetVector("_Stage",new Vector4(Progress,goop.Coating,paintOnGate ? 1 : 0,phase==Phase.Print?1:0));
         }
 
         void OnGUI()

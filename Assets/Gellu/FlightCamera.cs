@@ -9,11 +9,12 @@ namespace Gellu
         public bool perspective=true;
         [Tooltip("Vertical angle in degrees. Gellu keeps the same size at the impact plane.")]
         [Range(25,70)] public float fieldOfView=40;
+        [InspectorName("Plane Spacing")]
         [Tooltip("Distance between successive openings. Higher values make distant gates smaller.")]
         [Range(.4f,2)] public float tunnelDepth=1;
-        [Tooltip("Maximum scenery bank in degrees during turns and sideways movement.")]
+        [Tooltip("Maximum tilt of the approaching planes during turns and sideways movement.")]
         [Range(0,8)] public float bankDegrees=3;
-        [Tooltip("How much the tunnel shifts as the camera follows Gellu.")]
+        [Tooltip("How much the approaching planes shift as the camera follows Gellu.")]
         [Range(0,1.5f)] public float parallax=.65f;
         [Tooltip("How far detached paint travels towards the camera.")]
         [Range(0,2)] public float dropletDepth=1;

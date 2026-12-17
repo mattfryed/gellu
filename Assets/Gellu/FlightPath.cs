@@ -2,13 +2,12 @@ using UnityEngine;
 
 namespace Gellu
 {
-    // One interval per opening, four hoops per interval. All positions
-    // are projected onto the same XZ plane that the fit test uses.
+    // Project the current gate and the next three onto the fit-test plane.
     public sealed class FlightPath
     {
-        const int Steps=4, Ahead=3;
+        const int Ahead=3;
         readonly FlightMotion motion=new FlightMotion();
-        readonly Vector4[] frames=new Vector4[(Ahead+1)*Steps+1];
+        readonly Vector4[] frames=new Vector4[Ahead+1];
         readonly Vector4[] holes=new Vector4[Ahead+1], rules=new Vector4[Ahead+1];
         readonly Vector4[] poses=new Vector4[Silhouette.Count*3];
         readonly Silhouette sample=new Silhouette();
@@ -24,7 +23,7 @@ namespace Gellu
             field.SetVector("_Hole",new Vector4(gate.center.x,gate.center.y,axis.x,axis.y));
             var bend=gate.bend*bendStrength;
             var shift=Course.Projection(bend,progress);
-            field.SetVector("_Rail",new Vector4(shift.x,shift.y,bend.x,bend.y));
+            field.SetVector("_Rail",new Vector4(shift.x,shift.y,0,0));
             field.SetVector("_Rules",new Vector4((int)gate.kind,gate.clearance,Goop.Band,Goop.Spacing));
         }
 
@@ -81,11 +80,8 @@ namespace Gellu
             float distance=lens.Distance(height);
             for(int i=0;i<frames.Length;i++)
             {
-                float depth=remaining+(i-Steps)/(float)Steps;
+                float depth=remaining+i;
                 var curve=Curve(course,index,remaining,depth)*bendStrength;
-                // Behind the player a frame is already outside the screen
-                // long before reaching the eye. Stop short of the singularity.
-                depth=Mathf.Max(depth,-.65f*distance/(13*lens.tunnelDepth));
                 frames[i]=Project(lens,height,depth,curve,motion.Offset,motion.Bank);
             }
             for(int i=0;i<holes.Length;i++)
@@ -104,7 +100,7 @@ namespace Gellu
             // The crossed opening continues past the camera for a brief beat.
             float passed=course==null || index==0 ? 1 : Mathf.Clamp01(progress*course[index].seconds/.38f);
             field.SetVector("_Flight",new Vector4(1/distance,lens.dropletDepth,remaining,passed));
-            field.SetVectorArray("_Tunnel",frames);
+            field.SetVectorArray("_GateFrames",frames);
             field.SetVectorArray("_Portals",holes);
             field.SetVectorArray("_Panels",rules);
         }

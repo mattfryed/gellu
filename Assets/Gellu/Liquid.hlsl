@@ -82,7 +82,7 @@ float paintDistance(float4 data)
     return dist+_HasCuts*.027*smoothstep(.42,.70,data.a)*(1-smoothstep(.02,.55,data.r));
 }
 
-float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa)
+float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa,float3 tubeLight)
 {
     float time=_Liquid.x, strength=_Liquid.z, swell;
     float2 wave,stream,wind=_Wind.xy;
@@ -210,13 +210,17 @@ float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa)
         tint+=_Roll.z*.118*lerp(pigment,tornColor,strand)+pickup.w*(1-strand);
         float3 c=enamel(dye,normal,rim,tint,.029+aa*3.6);
         c=coatLight(c,lip,screenAxis(lip.xy,_Player));
+        // Let a passing tube catch the curved wet edge without tinting
+        // the whole figure or changing the cut silhouette.
+        float grazing=.36*rim+.22*dot(normal,normal);
+        c+=grazing*(tubeLight-.32*c*max(tubeLight.r,max(tubeLight.g,tubeLight.b)));
         c+=.014*(hash21(floor(local*315))-.5);
         bg=lerp(bg,c,1-smoothstep(-aa,aa,dist));
     }
     return bg;
 }
 
-float3 drawLiquid(float3 bg,float2 p,float aa)
+float3 drawLiquid(float3 bg,float2 p,float aa,float3 tubeLight)
 {
     float2 local=localPoint(p,_Player);
     float4 torn=float4(0,0,0,1);
@@ -231,6 +235,11 @@ float3 drawLiquid(float3 bg,float2 p,float aa)
             torn.w=1;
         }
     }
-    [branch] if(inBody) bg=skin(bg,local,torn,dye,aa);
+    [branch] if(inBody) bg=skin(bg,local,torn,dye,aa,tubeLight);
     return drawDrops(bg,p,aa,float3x3(1,0,0,0,1,0,0,0,1));
+}
+
+float3 drawLiquid(float3 bg,float2 p,float aa)
+{
+    return drawLiquid(bg,p,aa,0);
 }

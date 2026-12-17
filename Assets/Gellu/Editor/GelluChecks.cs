@@ -85,6 +85,8 @@ namespace Gellu
                 game.movementResponse=new MovementResponse {armBend=1.25f};
                 game.bounce=.4f;
                 game.bodyShape.legs.overallLength=1;
+                game.obstacleMaterials.glow=.25f;
+                game.obstacleMaterials.wallThickness=.75f;
                 using(var so=new SerializedObject(game))
                 {
                     void Load(bool body,string data)
@@ -92,6 +94,8 @@ namespace Gellu
                         so.Update();
                         GelluPresets.Apply(so,body,data);
                         so.ApplyModifiedPropertiesWithoutUndo();
+                        Check(game.obstacleMaterials.glow==.25f && game.obstacleMaterials.wallThickness==.75f,
+                            "Preset changed the obstacle materials");
                     }
                     Load(true,copy[slot].data);
                     Check(game.bounce==.4f && game.bodyShape.legs.overallLength==1.3f,"Body preset changed liquid");
@@ -383,6 +387,23 @@ namespace Gellu
                 "Layer slosh changed the pickup budget");
         }
 
+        static void CheckObstacleMaterials(Material field)
+        {
+            var finish=new ObstacleMaterials {
+                neonColor=new Color(.5f,.125f,1), glow=1.25f, glassReflection=.75f,
+                porcelainColor=new Color(1,.875f,.625f), glaze=.5f, wallThickness=.625f, bevel=.125f
+            };
+            FlightPath.BindGate(field,new Silhouette(),new Target(Gate.Echo,Pose.Squat,1,0,30,.25f,1),.5f,1);
+            var rules=field.GetVector("_Rules");
+            finish.Bind(field);
+            Vector4 gas=finish.neonColor.linear, wall=finish.porcelainColor.linear;
+            gas.w=finish.glow;
+            wall.w=finish.glaze;
+            Check(field.GetVector("_Neon")==gas && field.GetVector("_Enamel")==wall &&
+                field.GetVector("_FinishParams")==new Vector4(.75f,.625f,.125f,0),"Incorrect obstacle shader parameters");
+            Check(field.GetVector("_Rules")==rules,"Obstacle materials changed the cutting bands");
+        }
+
         static void CheckLiquid(Shader shader)
         {
             var field=new Material(shader);
@@ -390,6 +411,7 @@ namespace Gellu
             try
             {
                 Check(field.FindPass("Density")==1 && field.HasProperty("_MainTex"),"Missing liquid filter pass or source");
+                CheckObstacleMaterials(field);
                 CheckLayerContact(cells);
                 var goop=new Goop();
                 var rig=new Silhouette();

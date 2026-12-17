@@ -1,0 +1,85 @@
+using UnityEngine;
+
+namespace Gellu
+{
+    // Each viewer owns its atlas and scratch buffers. The Editor never
+    // needs a live scene camera or a running GelluGame to draw the paint.
+    public sealed class LiquidCanvas : System.IDisposable
+    {
+        static readonly int BlurAxis=Shader.PropertyToID("_BlurAxis"), Exchange=Shader.PropertyToID("_Exchange");
+        readonly Material field;
+        readonly RenderTexture body=Buffer(), debris=Buffer(), horizontal=Buffer();
+        public readonly Texture2D cells=Map(Goop.Size);
+        readonly Texture2D cutCopy=Map(Goop.Size), pressure=Map(PaintWaves.Size);
+
+        static Texture2D Map(int size) => new Texture2D(size,size,TextureFormat.RGBA32,false,true)
+            {wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear,hideFlags=HideFlags.HideAndDontSave};
+
+        static RenderTexture Buffer() => new RenderTexture(Goop.Size,Goop.Size,0,
+            RenderTextureFormat.ARGBHalf,RenderTextureReadWrite.Linear)
+            {wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear,hideFlags=HideFlags.HideAndDontSave};
+
+        public LiquidCanvas(Material field)
+        {
+            this.field=field;
+            field.SetTexture("_Body",body);
+            field.SetTexture("_Debris",debris);
+            field.SetTexture("_MaterialCells",cells);
+            field.SetTexture("_CutCells",cutCopy);
+            field.SetTexture("_PressureMap",pressure);
+            field.SetFloat("_AtlasScale",1/Goop.Span);
+        }
+
+        public void RecordCut()
+        {
+            // The atlas is reused immediately for the survivors. Freeze the
+            // departing sheet and pigment phase before that overwrite.
+            Graphics.CopyTexture(cells,cutCopy);
+            field.SetVector("_CutFlow",field.GetVector("_DyeFlow"));
+            Filter(debris);
+        }
+
+        public void Draw(Goop goop,Silhouette rig,InnerFlow flow,float dt,bool dirty)
+        {
+            bool active=goop.waves.Step(dt,flow.viscosity,pressure);
+            field.SetVector(Exchange,new Vector4(active ? 1 : 0,flow.cutWave,flow.regrowthPull,0));
+            goop.Fragments.Step(dt,flow);
+            goop.Fragments.Bind(field,flow);
+            dirty |= goop.AdvanceCut(dt,flow.cutRecoil,flow.cutSettleTime);
+            if(!dirty && body.IsCreated()) return;
+            goop.Raster(rig,cells);
+            Filter(body);
+            field.SetFloat("_HasCuts",goop.Lost>0 ? 1 : 0);
+            field.SetFloat("_Crease",rig.Shape.torso.limbCrease);
+        }
+
+        void Filter(RenderTexture target)
+        {
+            var previous=RenderTexture.active;
+            try
+            {
+                field.SetVector(BlurAxis,Vector2.right);
+                Graphics.Blit(cells,horizontal,field,1);
+                field.SetVector(BlurAxis,Vector2.up);
+                Graphics.Blit(horizontal,target,field,1);
+            }
+            finally { RenderTexture.active=previous; }
+        }
+
+        public void Dispose()
+        {
+            void Release(Object resource)
+            {
+                if(!resource) return;
+                if(Application.isPlaying) Object.Destroy(resource);
+                else Object.DestroyImmediate(resource);
+            }
+            Release(cells);
+            Release(cutCopy);
+            Release(pressure);
+            Release(horizontal);
+            Release(body);
+            Release(debris);
+        }
+    }
+}

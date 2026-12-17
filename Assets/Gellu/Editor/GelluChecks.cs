@@ -1,0 +1,770 @@
+using System;
+using UnityEngine;
+#if UNITY_EDITOR
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+#endif
+
+namespace Gellu
+{
+    public static class GelluChecks
+    {
+        static void Check(bool condition,string description)
+        {
+            if(!condition) throw new InvalidOperationException(description);
+        }
+
+#if UNITY_EDITOR
+        [MenuItem("Gellu/Open prototype")]
+        public static void OpenPrototype()
+        {
+            var active=UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            if(EditorApplication.isPlayingOrWillChangePlaymode) return;
+            if(active.path!="Assets/Scenes/Gellu.unity")
+            {
+                if(!UnityEditor.SceneManagement.EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+                UnityEditor.SceneManagement.EditorSceneManager.OpenScene("Assets/Scenes/Gellu.unity");
+            }
+            var game=UnityEngine.Object.FindAnyObjectByType<GelluGame>();
+            Check(game && game.fieldShader,"Missing Gellu scene references");
+            Selection.activeGameObject=game.gameObject;
+            Validate();
+        }
+
+        [MenuItem("Gellu/Run gameplay checks")]
+        public static void Validate()
+        {
+            Run();
+            var shader=AssetDatabase.LoadAssetAtPath<Shader>("Assets/Gellu/Field.shader");
+            Check(shader && !ShaderUtil.ShaderHasError(shader),"Field shader has errors");
+            CheckLiquid(shader);
+            if(!EditorApplication.isPlayingOrWillChangePlaymode) CheckStudio();
+            Debug.Log("Gellu checks passed");
+        }
+
+        static void CheckStudio()
+        {
+            var shader=Shader.Find("Hidden/Gellu/Studio");
+            Check(shader && !ShaderUtil.ShaderHasError(shader),"Preview shader has errors");
+            var scene=UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+            var obj=EditorUtility.CreateGameObjectWithHideFlags("Preview test",HideFlags.HideAndDontSave,
+                typeof(Camera),typeof(GelluGame));
+            try
+            {
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(obj,scene);
+                var game=obj.GetComponent<GelluGame>();
+                var list=new PresetList();
+                int slot=list.Add("First",GelluPresets.Capture(game,true));
+                game.bodyShape.legs.overallLength=1.3f;
+                list[slot].name="Tall";
+                list[slot].data=GelluPresets.Capture(game,true);
+                var copy=JsonUtility.FromJson<PresetList>(JsonUtility.ToJson(list));
+                Check(copy.NameTaken("tall") && !copy.NameTaken("First"),"Preset rename failed");
+                game.internalFlow.sheddingVariation=.25f;
+                game.internalFlow.strandThickness=1.5f;
+                game.internalFlow.strandElasticity=.75f;
+                game.internalFlow.pigmentDepth=.125f;
+                game.internalFlow.currentFold=.25f;
+                game.internalFlow.surfaceTension=.5f;
+                game.internalFlow.cutWave=.75f;
+                game.internalFlow.regrowthPull=1.25f;
+                game.internalFlow.fragmentVariation=1.5f;
+                game.internalFlow.satellites=1.75f;
+                game.flexAmount=0;
+                game.movementResponse=new MovementResponse {
+                    armBend=.5f,legBend=.75f,headLag=1.25f,torsoBend=1.5f,followThrough=.625f,damping=1.125f
+                };
+                var fluid=GelluPresets.Capture(game,false);
+                game.internalFlow=new InnerFlow();
+                game.flexAmount=.0625f;
+                game.movementResponse=new MovementResponse {armBend=1.25f};
+                game.bounce=.4f;
+                game.bodyShape.legs.overallLength=1;
+                using(var so=new SerializedObject(game))
+                {
+                    void Load(bool body,string data)
+                    {
+                        so.Update();
+                        GelluPresets.Apply(so,body,data);
+                        so.ApplyModifiedPropertiesWithoutUndo();
+                    }
+                    Load(true,copy[slot].data);
+                    Check(game.bounce==.4f && game.bodyShape.legs.overallLength==1.3f,"Body preset changed liquid");
+                    Check(game.flexAmount==.0625f && game.movementResponse.armBend==1.25f,"Body preset changed movement");
+                    Load(false,"{\"internalFlow\":{\"strength\":0.5}}");
+                    Check(game.flexAmount==.0625f && game.movementResponse.armBend==1,
+                        "Legacy liquid preset changed scene flex or lost movement defaults");
+                    Check(game.internalFlow.strength==.5f && game.internalFlow.strandThickness==1 &&
+                        game.internalFlow.strandElasticity==1 && game.internalFlow.sheddingVariation>0,
+                        "Old liquid preset lost its settings or disabled new effects");
+                    var old=game.internalFlow;
+                    Check(old.pigmentDepth==1 && old.currentFold==1 && old.surfaceTension==1 &&
+                        old.cutWave==1 && old.regrowthPull==1 && old.fragmentVariation==1 && old.satellites==1,
+                        "Old liquid preset lost the defaults for pigment, pressure or fragments");
+                    Load(false,fluid);
+                    var response=game.movementResponse;
+                    Check(game.flexAmount==0 && response.armBend==.5f && response.legBend==.75f &&
+                        response.headLag==1.25f && response.torsoBend==1.5f && response.followThrough==.625f &&
+                        response.damping==1.125f,"Liquid preset lost disabled flex or movement tuning");
+                    Check(game.bounce==1 && game.bodyShape.legs.overallLength==1.3f,"Liquid preset changed body");
+                    Check(game.internalFlow.sheddingVariation==.25f && game.internalFlow.strandThickness==1.5f &&
+                        game.internalFlow.strandElasticity==.75f,"Lost shedding or strand settings in liquid preset");
+                    var loaded=game.internalFlow;
+                    Check(loaded.pigmentDepth==.125f && loaded.currentFold==.25f && loaded.surfaceTension==.5f &&
+                        loaded.cutWave==.75f && loaded.regrowthPull==1.25f && loaded.fragmentVariation==1.5f &&
+                        loaded.satellites==1.75f,"Lost pigment, pressure or fragment settings in liquid preset");
+                }
+                using(var studio=new GelluStudio(Pose.Straight))
+                {
+                    game.flexAmount=.035f;
+                    RenderTexture Draw(Vector3 angle=default,float dt=.05f) => studio.Draw(game,dt,angle,1,96,96);
+                    Check(Draw().IsCreated(),"No Edit Mode preview");
+                    studio.SetMotion(PreviewMotion.Drag);
+                    studio.Drag(Vector2.right*.1f);
+                    Draw();
+                    Check(studio.Position.x>0,"Preview drag did not move right");
+                    studio.SetMotion(PreviewMotion.Auto);
+                    Draw();
+                    var position=studio.Position;
+                    Draw(dt:0);
+                    Check(studio.Position==position,"Paused preview kept moving");
+                    Draw();
+                    Check(studio.Position!=position,"Automatic preview failed to resume");
+                    studio.SetMotion(PreviewMotion.Still);
+                    Draw();
+                    Check(studio.Position==Vector2.zero,"Still preview did not recenter");
+                    studio.Cut();
+                    Draw(new Vector3(10,55,15));
+                    Check(studio.CutActive,"Test cut did not remove paint");
+                    studio.Regrow();
+                    for(int i=0;i<30;i++) Draw();
+                    Check(!studio.CutActive && game.startingGoop==100,"Preview regrowth failed or changed scene data");
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(obj);
+                UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene);
+            }
+        }
+
+        static void CheckShedding(Material field,Goop goop,Silhouette rig,Texture2D cells)
+        {
+            var liquid=new LiquidMotion(6392);
+            void Tick(float rate)
+            {
+                liquid.Step(.05f,rig,goop,default,0,default,0,1,rate,true);
+                liquid.Bind(field,Color.yellow,1,1,true);
+            }
+            void Empty()
+            {
+                Check(field.GetFloat("_DentCount")==0,"Surface dent did not settle");
+                foreach(var drop in field.GetVectorArray("_Drops"))
+                    Check(drop==Vector4.zero,"Unexpected active drop");
+                foreach(var stem in field.GetVectorArray("_Stems"))
+                    Check(stem.z==0,"Unexpected active stem");
+            }
+            goop.Raster(rig,cells);
+            liquid.Reset();
+            // Follow a single bud through release and contraction regardless of its start time.
+            int slot=-1;
+            for(int i=0;i<25 && slot<0;i++)
+            {
+                Tick(1);
+                slot=Array.FindIndex(field.GetVectorArray("_Drops"),d=>d.w<0 && d.z>0);
+            }
+            Check(slot>=0 && Array.Exists(field.GetVectorArray("_Stems"),s=>s.z==slot+1),"Missing attached bud");
+            float released=0, releasePhase=0;
+            bool shrank=false, pulled=false, rebounded=false;
+            for(int i=0;i<45;i++)
+            {
+                Tick(0);
+                var drop=field.GetVectorArray("_Drops")[slot];
+                if(field.GetFloat("_DentCount")>0)
+                {
+                    var height=field.GetVectorArray("_Dents")[0].w;
+                    if(drop.w<0 && height<0) pulled=true;
+                    if(released>0 && height>0) rebounded=true;
+                }
+                if(drop.w<0 || drop.z<=0) continue;
+                if(released==0)
+                {
+                    released=drop.z;
+                    releasePhase=field.GetVector("_DyeFlow").x;
+                }
+                Check(releasePhase>0 && field.GetVectorArray("_DropFlow")[slot].x==releasePhase,
+                    "Detached drop lost the pigment it carried at release");
+                if(drop.z<released*.5f) shrank=true;
+            }
+            Check(pulled && rebounded,"Growing drop did not draw in and release the local skin");
+            Check(shrank,"Drop failed to pinch free and shrink");
+            Empty();
+
+            // Count new attachments by drop slot so two overlapping stems count separately.
+            var stems=new System.Collections.Generic.List<Vector4>(2);
+            foreach(float variation in new[]{0f,1f})
+            {
+                liquid.Interior.sheddingVariation=variation;
+                liquid.Reset();
+                int active=0, last=-1, count=0, shortest=int.MaxValue, longest=0;
+                bool core=false, limb=false, front=false, edge=false;
+                for(int i=0;i<(variation==0 ? 120 : 640);i++)
+                {
+                    Tick(1);
+                    int next=0;
+                    field.GetVectorArray("_Stems",stems);
+                    foreach(var stem in stems)
+                    {
+                        if(stem.z==0) continue;
+                        int bit=1<<(int)stem.z;
+                        next|=bit;
+                        if((active&bit)!=0) continue;
+                        if(last>=0)
+                        {
+                            shortest=Math.Min(shortest,i-last);
+                            longest=Math.Max(longest,i-last);
+                        }
+                        last=i;
+                        count++;
+                        core|=Mathf.Abs(stem.x)<.4f && stem.y>-.35f;
+                        limb|=Mathf.Abs(stem.x)>.6f || stem.y<-.65f;
+                        front|=stem.w>0;
+                        edge|=stem.w==0;
+                    }
+                    active=next;
+                }
+                if(variation==0) Check(count>=5 && shortest>=19 && longest<=21,"Uneven fixed shedding rate");
+                else
+                {
+                    Check(count>=12 && longest-shortest>5,"No variation in intervals between drops");
+                    Check(core && limb && front && edge,"Shed origins missed the core, limbs, front or edge");
+                }
+            }
+            Check(goop.Score==100 && goop.Lost==0,"Shedding damaged the body");
+            liquid.Reset();
+            Tick(0);
+            Empty();
+            var wall=new Target(Gate.Solid,Pose.Spread,0,0,0,.16f,2);
+            goop.Evaluate(rig,Vector2.right*6,0,wall,true);
+            goop.Raster(rig,cells);
+            for(int i=0;i<30;i++) { Tick(3); Empty(); }
+            goop.Reset();
+        }
+
+        static void CheckLiquid(Shader shader)
+        {
+            var field=new Material(shader);
+            var cells=new Texture2D(Goop.Size,Goop.Size,TextureFormat.RGBA32,false,true);
+            try
+            {
+                Check(field.FindPass("Density")==1 && field.HasProperty("_MainTex"),"Missing liquid filter pass or source");
+                var goop=new Goop();
+                var rig=new Silhouette();
+                var liquid=new LiquidMotion();
+                void Advance(int frames)
+                {
+                    for(int i=0;i<frames;i++)
+                        liquid.Step(1f/60,rig,goop,Vector2.zero,0,Vector2.zero,0,1,0,true);
+                    liquid.Bind(field,Color.yellow,1,1,true);
+                }
+                CheckShedding(field,goop,rig,cells);
+                liquid.Reset();
+                goop.Raster(rig,cells);
+                Advance(12);
+                liquid.ChangePose();
+                bool stretched=false, split=false;
+                for(int frame=0;frame<10;frame++)
+                {
+                    rig.Set(Pose.Straight,1f/(10-frame));
+                    goop.Raster(rig,cells);
+                    Advance(1);
+                    var bead=field.GetVectorArray("_Beads")[0];
+                    var root=field.GetVectorArray("_Anchors")[0];
+                    float gap=Vector2.Distance(bead,root);
+                    if(bead.z>0 && gap>.2f && gap<.38f) stretched=true;
+                    if(stretched && bead.z>0 && gap>.46f) split=true;
+                }
+                Advance(36);
+                Check(split && field.GetVectorArray("_Beads")[0].w<.1f && goop.Lost==0,
+                    "Hand failed to stretch, split and settle without damage");
+                rig.Set(Pose.Spread);
+                goop.Raster(rig,cells);
+                Advance(36);
+                var gate=new Target(Gate.Solid,Pose.Spread,-.5f,0,0,.1f,1);
+                goop.Evaluate(rig,Vector2.zero,0,gate,true);
+                int loss=goop.Lost;
+                liquid.Impact(goop.CutPoint,100-goop.Score);
+                goop.Raster(rig,cells);
+                Advance(3);
+                Check(field.GetVectorArray("_Beads")[0].z==0,"Severed hand retained a bead");
+                Check(liquid.Rebound>0 && goop.Lost==loss,"Impact did not recoil or changed damage");
+                CheckCutRaster(goop,rig,cells);
+                using(var canvas=new LiquidCanvas(field))
+                {
+                    var flow=new InnerFlow();
+                    canvas.Draw(goop,rig,flow,.08f,true);
+                    var patches=field.GetVectorArray("_Patches");
+                    var roots=field.GetVectorArray("_Roots");
+                    Check(Array.Exists(roots,r=>r.z>0),"No liquid bridges at impact");
+                    var first=Array.Find(roots,r=>r.z>0);
+                    Check(Array.Exists(roots,r=>r.z>0 && Mathf.Abs(first.z-r.z)>.002f &&
+                        Mathf.Abs(first.w-r.w)>.01f),"Strands have identical widths or pinch times");
+                    flow.strandThickness=0;
+                    canvas.Draw(goop,rig,flow,0,false);
+                    Check(!Array.Exists(field.GetVectorArray("_Roots"),r=>r.z>0),"Zero thickness left a bridge");
+                    flow.strandThickness=1;
+                    canvas.Draw(goop,rig,flow,.21f,false);
+                    var folds=field.GetVectorArray("_Folds");
+                    Check(Array.Exists(folds,f=>f.z>.01f) && Array.Exists(folds,f=>f.z<-.01f),
+                        "Missing curled or asymmetric fragments");
+                    flow.fragmentVariation=0;
+                    canvas.Draw(goop,rig,flow,0,false);
+                    Check(!Array.Exists(field.GetVectorArray("_Folds"),f=>f.z!=0),"Fragment variation did not turn off");
+                    flow.fragmentVariation=1;
+                    canvas.Draw(goop,rig,flow,.66f*flow.fragmentLifetime-.21f,false);
+                    var smaller=field.GetVectorArray("_Patches");
+                    roots=field.GetVectorArray("_Roots");
+                    float area=0,remaining=0;
+                    for(int i=0;i<goop.Fragments.Count;i++)
+                    {
+                        Check(roots[i].z==0,"Torn paint still attached after release");
+                        // Individual pools can gain area while two fragments merge.
+                        area+=patches[i].z*patches[i].z;
+                        remaining+=smaller[i].z*smaller[i].z;
+                    }
+                    Check(remaining>0 && remaining<area,"Detached paint did not shrink");
+                }
+                liquid.Reset();
+                Advance(1);
+                foreach(var drop in field.GetVectorArray("_Drops"))
+                    Check(drop.z==0,"Drop survived restart");
+
+                // Isolate slosh from the continuing circulation and surface ripples.
+                liquid.Interior.circulationSpeed=0;
+                liquid.Reset();
+                Advance(1);
+                var resting=field.GetVectorArray("_Masses")[0];
+                float phase=field.GetVector("_DyeFlow").x;
+                liquid.ChangePose(Pose.Straight);
+                Advance(8);
+                Check(field.GetVectorArray("_Masses")[0].y>resting.y+.04f,"No internal pose response");
+                Advance(132);
+                Check((field.GetVectorArray("_Masses")[0]-resting).magnitude<.002f,"Internal flow did not settle");
+                Check(field.GetVector("_DyeFlow").x==phase,"Paused pigment advanced during a pose change");
+                liquid.Interior.circulationSpeed=1;
+                Advance(30);
+                Check(field.GetVector("_DyeFlow").x>phase,"Pigment did not resume with circulation");
+                Check(Mathf.Abs(field.GetVectorArray("_Masses")[0].y-resting.y)>.1f &&
+                    goop.Lost==loss,"Internal circulation stalled or changed damage");
+                CheckPressure(field,goop,rig);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(cells);
+                UnityEngine.Object.DestroyImmediate(field);
+            }
+        }
+
+        static void CheckPressure(Material field,Goop goop,Silhouette rig)
+        {
+            goop.Reset();
+            var flow=new InnerFlow {cutWave=.75f,regrowthPull=1.25f};
+            var gate=new Target(Gate.Solid,Pose.Spread,-.34f,0,0,.17f,1);
+            using(var canvas=new LiquidCanvas(field))
+            {
+                int lost=goop.Evaluate(rig,default,0,gate,true,canvas.cells);
+                canvas.RecordCut();
+                canvas.Draw(goop,rig,flow,.06f,true);
+                var exchange=field.GetVector("_Exchange");
+                var map=field.GetTexture("_PressureMap") as Texture2D;
+                Check(map && exchange.x>0 && exchange.y==flow.cutWave && exchange.z==flow.regrowthPull &&
+                    Array.Exists(map.GetPixels32(),p=>p.r!=128),"Cut did not excite the pressure map");
+
+                goop.Collect(100-goop.Score+.01f);
+                float score=goop.Score;
+                int restored=goop.Grow(.25f,1);
+                canvas.Draw(goop,rig,flow,.025f,true);
+                Check(restored>0 && goop.Lost==lost-restored && Array.Exists(map.GetPixels32(),p=>p.g>0),
+                    "Growing paint did not draw from its neighbors");
+                goop.Grow(1,1);
+                for(int i=0;i<80 && field.GetVector("_Exchange").x>0;i++) canvas.Draw(goop,rig,flow,.05f,i==0);
+                Check(field.GetVector("_Exchange").x==0 && goop.Lost==0 && Mathf.Abs(score-goop.Score)<.001f,
+                    "Pressure did not settle or consumed gameplay paint");
+            }
+        }
+
+        static void CheckCutRaster(Goop goop,Silhouette rig,Texture2D cells)
+        {
+            // Compare the paint coverage itself, independent of lighting and moving pigment.
+            var fresh=cells.GetPixels32();
+            bool SameCoverage(Color32[] reference)
+            {
+                goop.Raster(rig,cells);
+                var current=cells.GetPixels32();
+                for(int i=0;i<current.Length;i++)
+                    if(current[i].r!=reference[i].r) return false;
+                return true;
+            }
+            goop.AdvanceCut(.15f,1,.55f);
+            Check(!SameCoverage(fresh),"Cut edge did not pull back");
+            var pulled=cells.GetPixels32();
+            goop.AdvanceCut(.5f,1,.55f);
+            Check(!SameCoverage(pulled) && !SameCoverage(fresh),"Cut edge failed to settle into a rounded lip");
+            Check(goop.AdvanceCut(0,0,.55f) && SameCoverage(fresh),"Zero recoil changed the cut");
+        }
+
+        [MenuItem("Gellu/Build Windows prototype")]
+        public static void Build()
+        {
+            Validate();
+            var report=BuildPipeline.BuildPlayer(new BuildPlayerOptions {
+                scenes=new[]{"Assets/Scenes/Gellu.unity"},
+                locationPathName="Builds/Windows/Gellu.exe",
+                target=BuildTarget.StandaloneWindows64
+            });
+            Check(report.summary.result==BuildResult.Succeeded,"Windows build failed");
+        }
+#endif
+        static void CheckShape()
+        {
+            var rig=new Silhouette(Pose.Squat);
+            float chest=rig.Distance(new Vector2(0,.55f));
+            Check(chest<rig.Distance(new Vector2(0,1.15f)) && chest<rig.Distance(new Vector2(0,-.26f)),
+                "Chest should be broader than head and hips");
+
+            // Follow the full pose cycle, including the outswing between poses.
+            const float limit=Goop.Span*(.5f-3f/Goop.Size); // Leave space for the raster stamp.
+            foreach(Pose pose in new[]{Pose.Spread,Pose.Straight,Pose.Squat})
+            for(int steps=10;steps>0;steps--)
+            {
+                rig.Set(pose,1f/steps);
+                for(int limb=0;limb<2;limb++)
+                {
+                    var right=rig.bones[Silhouette.TipIndex(limb)];
+                    var left=rig.bones[Silhouette.TipIndex(limb+2)];
+                    Check(right.z>0 && Mathf.Abs(right.z+left.z)<.0001f && Mathf.Abs(right.w-left.w)<.0001f,
+                        "Asymmetric or crossed tips");
+                    float radius=-rig.Distance(new Vector2(right.z,right.w));
+                    Check(radius>0 && Mathf.Max(right.z,Mathf.Abs(right.w))+radius<limit,"Tip outside paint atlas");
+                }
+            }
+        }
+
+        static void CheckProportions()
+        {
+            var rig=new Silhouette(Pose.Straight);
+            var shape=rig.Shape;
+            int hand=Silhouette.TipIndex(0), foot=Silhouette.TipIndex(1);
+            var arm=rig.bones[hand];
+            var leg=rig.bones[foot];
+            shape.legs.overallLength=1.3f;
+            rig.Set(Pose.Straight);
+            Check(rig.bones[foot].w<leg.w-.25f && rig.bones[hand]==arm,"Leg length should extend the legs alone");
+            float low=rig.bones[foot].w;
+            shape.torso.hipLift=.2f;
+            rig.Set(Pose.Straight);
+            Check(Mathf.Abs(rig.bones[foot].w-low-.2f)<.0001f && rig.bones[hand]==arm,"Hip lift moved the shoulders or changed leg length");
+
+            var wrist=rig.profiles[hand];
+            var ankle=rig.profiles[foot];
+            shape.arms.taper=shape.legs.taper=1;
+            shape.arms.camber=shape.legs.camber=12;
+            rig.Set(Pose.Straight);
+            Check(rig.bones[hand].z>arm.z+.1f && rig.bones[foot].z>leg.z+.1f,"Positive camber should open both limbs");
+            Check(rig.profiles[hand].x<wrist.x && rig.profiles[foot].x<ankle.x,"Taper did not narrow the wrists and ankles");
+            shape.arms.tipTaper=shape.legs.tipTaper=1;
+            rig.Set(Pose.Straight);
+            Check(rig.profiles[hand].y<wrist.y && rig.profiles[foot].y<ankle.y,"Tip taper did not narrow the hands and feet");
+
+            rig.Shape=shape=new BodyShape();
+            rig.Set(Pose.Squat);
+            var belly=new Vector2(0,shape.torso.chestHeight-shape.torso.length-.12f);
+            float tucked=rig.Distance(belly);
+            leg=rig.bones[foot];
+            shape.torso.bottomProtrusion=.18f;
+            rig.Set(Pose.Squat);
+            Check(rig.Distance(belly)<tucked-.05f && rig.bones[foot]==leg,"Torso bottom should extend independently of the legs");
+            float hipRoot=rig.profiles[hand+1].x;
+            shape.torso.limbCrease=1;
+            rig.Set(Pose.Squat);
+            Check(rig.profiles[hand+1].x<hipRoot,"Crease did not trim the leg join");
+            var waist=new Vector2(.32f,.16f);
+            float untapered=rig.Distance(waist);
+            shape.torso.taper=1;
+            rig.Set(Pose.Squat);
+            Check(rig.Distance(waist)>untapered+.025f,"Torso taper did not pull in the waist");
+        }
+
+        static void CheckBodyMotion()
+        {
+            var settings=new MovementResponse();
+            var motion=new BodyMotion();
+            var rig=new Silhouette(Pose.Straight);
+            var rest=new Silhouette(Pose.Straight);
+            void CheckNeutral(string message)
+            {
+                for(int i=0;i<Silhouette.Count;i++)
+                    Check(rig.bones[i]==rest.bones[i] && rig.profiles[i]==rest.profiles[i],message);
+            }
+            void CheckDirection(int sign,string message)
+            {
+                float chest=sign*(rig.bones[2].x-rest.bones[2].x);
+                float crown=sign*(rig.bones[0].x-rest.bones[0].x);
+                Check(chest>0 && crown>chest,message+" (torso and head)");
+                for(int limb=0;limb<4;limb++)
+                {
+                    int tip=Silhouette.TipIndex(limb);
+                    Check(sign*(rig.bones[tip].z-rest.bones[tip].z)>chest,message+" (limb "+limb+")");
+                }
+            }
+
+            foreach(int fps in new[]{20,60,120})
+            {
+                void Move(Vector2 direction,float duration=.1f)
+                {
+                    for(int i=0;i<Mathf.RoundToInt(duration*fps);i++)
+                        motion.Step(1f/fps,direction*(8f/fps),8,settings);
+                    rig.Set(Pose.Straight,1,motion.Sample(0,.035f,settings));
+                }
+                motion.Reset();
+                Move(Vector2.right);
+                CheckDirection(-1,"Missing acceleration lag");
+                int hand=Silhouette.TipIndex(0);
+                float launch=rig.bones[hand].z;
+                rig.Set(Pose.Straight,1,motion.Sample(0,0,settings));
+                CheckNeutral("Zero flex changed the pose");
+                Move(Vector2.right,.9f);
+                Check(launch<rig.bones[hand].z && rig.bones[2].x<0,"Launch should pull harder than steady travel");
+                Move(Vector2.zero);
+                CheckDirection(1,"Missing braking follow-through");
+                Move(Vector2.zero,1.9f);
+                CheckNeutral("Movement failed to settle");
+                Move(Vector2.right);
+                Move(Vector2.left);
+                CheckDirection(1,"Movement failed to reverse");
+                motion.Reset();
+                Move(Vector2.up);
+                Check(rig.bones[0].y<rest.bones[0].y && rig.bones[hand].w<rest.bones[hand].w,
+                    "Head or hand did not trail upward motion");
+                rig.Set(Pose.Straight,1,motion.Sample(90,.035f,settings));
+                CheckDirection(-1,"Lag did not stay in screen space after a quarter turn");
+            }
+
+            var longest=ShapeLimit(true);
+            longest.torso.chestHeight=.49f;
+            longest.torso.hipLift=-.08f;
+            longest.legs.tipTaper=-1;
+            longest.legs.camber=0;
+            longest.legs.tipCurl=-35;
+            foreach(var shape in new[]{ShapeLimit(false),ShapeLimit(true),longest})
+            foreach(Pose pose in Enum.GetValues(typeof(Pose)))
+            for(int angle=0;angle<360;angle+=45)
+            {
+                rig.Shape=shape;
+                rig.Set(pose,1,motion.Sample(angle,.08f,settings));
+                for(int i=0;i<Silhouette.Count;i++)
+                {
+                    var b=rig.bones[i];
+                    var r=rig.profiles[i];
+                    const float limit=Goop.Span*(.5f-3f/Goop.Size);
+                    Check(r.sqrMagnitude<float.PositiveInfinity &&
+                        Mathf.Max(Mathf.Abs(b.x),Mathf.Abs(b.y))+r.x<limit &&
+                        Mathf.Max(Mathf.Abs(b.z),Mathf.Abs(b.w))+r.y<limit,"Invalid or clipped flexed segment at slider limit");
+                }
+            }
+        }
+
+        static BodyShape ShapeLimit(bool maximum)
+        {
+            // Derive test values from the actual Inspector sliders.
+            var shape=new BodyShape();
+            foreach(var group in typeof(BodyShape).GetFields())
+            foreach(var field in group.FieldType.GetFields())
+            {
+                var range=(RangeAttribute)Attribute.GetCustomAttribute(field,typeof(RangeAttribute));
+                if(range!=null) field.SetValue(group.GetValue(shape),maximum ? range.max : range.min);
+            }
+            return shape;
+        }
+
+        static void CheckReshape()
+        {
+            var rig=new Silhouette();
+            var g=new Goop();
+            void Apply(BodyShape shape)
+            {
+                rig.Shape=shape;
+                rig.Set(Pose.Spread);
+                g.Reshape(shape);
+            }
+
+            var steep=ShapeLimit(true);
+            steep.head=ShapeLimit(false).head; // Change in radius exceeds the head rise.
+            var shapes=new[]{ShapeLimit(false),ShapeLimit(true),steep};
+            foreach(var shape in shapes)
+            {
+                Apply(shape);
+                foreach(Pose pose in Enum.GetValues(typeof(Pose)))
+                {
+                    rig.Set(pose);
+                    for(int i=0;i<Silhouette.Count;i++)
+                    {
+                        var b=rig.bones[i];
+                        var r=rig.profiles[i];
+                        const float limit=Goop.Span*(.5f-3f/Goop.Size);
+                        Check(r.sqrMagnitude<float.PositiveInfinity &&
+                            Mathf.Max(Mathf.Abs(b.x),Mathf.Abs(b.y))+r.x<limit &&
+                            Mathf.Max(Mathf.Abs(b.z),Mathf.Abs(b.w))+r.y<limit,"Invalid or clipped segment at slider limit");
+                    }
+                    var gate=new Target(Gate.Solid,pose,1,-1,35,.03f,3);
+                    Check(g.Evaluate(rig,gate.center,gate.angle,gate)==0 && g.Fit==1,"Reshaped body missed matching gate");
+                }
+            }
+
+            Apply(new BodyShape());
+            g.Reset(200);
+            var wall=new Target(Gate.Solid,Pose.Spread,-.48f,0,0,.16f,2);
+            int cut=g.Evaluate(rig,default,0,wall,true);
+            float score=g.Score, paint=g.Paint;
+            foreach(var shape in shapes)
+            {
+                Apply(shape);
+                Check(g.Lost==cut && Mathf.Abs(g.Score-score)<.0001f && g.Paint==paint,"Shape edit changed damage or paint");
+            }
+            Apply(new BodyShape());
+            Check(cut>0 && g.Evaluate(rig,default,0,wall)==0,"Restoring proportions moved the cut");
+            Check(g.Regrow(1)==cut && g.Evaluate(rig,default,0,wall)==cut,"Shape edit changed regrowth");
+        }
+
+        static void CheckRecovery()
+        {
+            var rig=new Silhouette();
+            var g=new Goop();
+            var wall=new Target(Gate.Solid,Pose.Spread,0,0,0,.16f,2);
+            var flow=new InnerFlow();
+            g.Reset(150);
+            int lost=g.Evaluate(rig,Vector2.right*6,0,wall,true);
+            var pieces=g.Fragments;
+            Check(pieces.Active && pieces.Count>1,"Impact failed to dislodge separate pieces");
+            for(int i=0;i<15;i++) pieces.Step(1f/60,flow);
+            Check(pieces.Active && g.Lost==lost && g.Paint==.5f,"Flying paint changed damage or reserve");
+            for(int i=0;i<75;i++) pieces.Step(1f/60,flow);
+            Check(!pieces.Active && pieces.Count==0,"Detached paint outlived its lifetime");
+
+            Check(g.Grow(0,1)==0 && g.Lost==lost,"Paused repair consumed paint");
+            for(int i=0;i<30;i++) g.Grow(1f/60,1);
+            Check(Mathf.Abs(g.Paint-.25f)<.001f && Mathf.Abs(g.Score-50)<.01f,"Repair budget or score drifted");
+            // Probe the growing body with the pickup at the waist, then at a fingertip.
+            var waist=rig.bones[2];
+            var tip=rig.bones[Silhouette.TipIndex(0)];
+            g.Evaluate(rig,-new Vector2(waist.z,waist.w),0,wall);
+            Check(g.TouchingPickup,"Regrowth missed the core");
+            g.Evaluate(rig,-new Vector2(tip.z,tip.w),0,wall);
+            Check(!g.TouchingPickup,"Fingertip grew before the core filled");
+            for(int i=0;i<30;i++) g.Grow(1f/60,1);
+            Check(g.Lost>0 && g.Paint<.001f && g.Grow(1,1)==0 && Mathf.Abs(g.Score-50)<.01f,
+                "Partial repair grew beyond its reserve");
+            g.Collect(60);
+            for(int i=0;i<30;i++) g.Grow(1f/30,1);
+            Check(g.Lost==0 && Mathf.Abs(g.Paint-.1f)<.001f,"Full repair lost surplus paint");
+        }
+
+        public static void Run()
+        {
+            CheckShape();
+            CheckProportions();
+            CheckBodyMotion();
+            CheckReshape();
+            CheckRecovery();
+            var g = new Goop();
+            var body = new Silhouette();
+            foreach(float dt in new []{1f/120,1f/60,.075f})
+            {
+                var liquid=new LiquidMotion();
+                liquid.Reset();
+                liquid.ChangePose();
+                bool overshot=false;
+                for(float t=0;t<1;t+=dt)
+                {
+                    liquid.Step(dt,body,g,default,0,default,0,1,0,false);
+                    Check(Mathf.Abs(liquid.Rebound)<.25f,"Unstable pose rebound");
+                    if(liquid.Rebound<0) overshot=true;
+                }
+                Check(overshot && Mathf.Abs(liquid.Rebound)<.001f,"Rebound failed to settle");
+            }
+            foreach(Pose pose in Enum.GetValues(typeof(Pose)))
+            {
+                body.Set(pose);
+                foreach(float a in new[]{-180f,0f,35f,90f,270f})
+                {
+                    var t=new Target(Gate.Solid,pose,2,-1,a,.03f,3);
+                    Check(g.Evaluate(body,t.center,a,t)==0 && g.Fit==1,"Matching silhouette clipped");
+                    Check(g.Evaluate(body,t.center,a+360,t)==0,"Wrapping angle clipped");
+                }
+            }
+            var wall=new Target(Gate.Solid,Pose.Spread,0,0,0,.16f,2);
+            body.Set(Pose.Spread);
+            int cut=g.Evaluate(body,Vector2.right*.48f,0,wall);
+            Check(cut>0 && g.Score==100,"Preview modified material or missed cut");
+            g.Evaluate(body,Vector2.right*.48f,0,wall,true);
+            float score=g.Score;
+            Check(g.Lost==cut && score<100 && score>0,"Partial cut");
+            Check(g.AdvanceCut(.15f,1,.55f) && g.AdvanceCut(.5f,1,.55f) && !g.AdvanceCut(.01f,1,.55f),
+                "Cut recoil should finish within the settle time");
+            Check(g.Lost==cut && Mathf.Abs(g.Score-score)<.0001f && g.Paint==0,"Cut recoil changed damage, score or paint");
+            body.Set(Pose.Squat);
+            Check(g.Regrow(1)==0 && g.Lost==cut && Mathf.Abs(g.Score-score)<.0001f,"Base damage healed without paint");
+            body.Set(Pose.Spread);
+            Check(g.Evaluate(body,Vector2.right*.48f,0,wall,true)==0,"Removed material counted twice");
+            g.Collect(100);
+            Check(g.Regrow(1)==cut && g.Lost==0 && Mathf.Abs(g.Score-score-100)<.001f,"Regeneration changed score");
+            Check(!g.AdvanceCut(.01f,1,.55f),"Cut motion remained after full regrowth");
+            g.Reset(150);
+            Check(Mathf.Abs(g.Paint-.5f)<.001f,"Partial paint tier");
+            g.Evaluate(body,Vector2.right*6,0,wall,true);
+            g.Regrow(1);
+            Check(g.Lost>0 && Mathf.Abs(g.Score-50)<.01f && g.Paint<.001f,"Partial reserve");
+            g.Reset();
+            g.Evaluate(body,Vector2.right*6,0,wall,true);
+            Check(g.Score==0,"Full miss on base tier");
+            g.Reset();
+            Check(Goop.Cuts(Gate.Echo,Goop.Spacing*3) && !Goop.Cuts(Gate.Outline,Goop.Spacing)
+                && !Goop.Cuts(Gate.Echo,4*Goop.Spacing) && !Goop.Cuts(Gate.Echo,-Goop.Spacing),"Echo contour logic");
+            for(int seed=0;seed<64;seed++)
+            {
+                var run=Course.Create(seed);
+                var replay=Course.Create(seed);
+                Check(run[run.Length-1].kind==Gate.Finish,"No finish");
+                float duration=0;
+                var paths=new System.Collections.Generic.HashSet<Vector2>();
+                for(int i=0;i<run.Length;i++)
+                {
+                    var t=run[i];
+                    duration+=t.seconds;
+                    if(t.bend!=Vector2.zero) paths.Add(t.bend);
+                    Check(Course.Projection(t.bend,1)==Vector2.zero,"Impact guide mismatch");
+                    Check(Course.Projection(t.bend,0)==t.bend,"Incorrect rail entry");
+                    Check(t.Equals(replay[i]),"Seed replay mismatch");
+                    Check(Mathf.Abs(t.center.x)<=5.36f && Mathf.Abs(t.center.y)<=2.22f,"Unreachable target");
+                    if(seed>1 || t.kind==Gate.Finish) continue;
+                    body.Set(t.pose);
+                    Check(g.Evaluate(body,t.center,t.angle,t)==0 && g.TouchingPickup,"Perfect route failed");
+                }
+                Check(paths.Count==6,"Missing rail section");
+                Check(run.Length==40 && Mathf.Abs(duration-88.65f)<.01f,"Course length "+duration);
+            }
+
+            var input=new TiltInput();
+            for(int i=0;i<60;i++) input.Calibrate(Vector2.up*2,1f/60,i==0);
+            Check((input.Neutral-Vector2.up*120).magnitude<1,"Neutral sample");
+            input.Sample(Vector2.up*2,1f/60,false,false,false);
+            Check(input.Move.sqrMagnitude==0,"Rest drift");
+            input.Sample(Vector2.right*20,1f/60,true,false,false);
+            Check(input.Spin<0 && input.Move.sqrMagnitude==0,"Turn lock");
+            input.Sample(Vector2.right*20,1f/60,false,true,false);
+            Check(input.Cycle && input.Move.sqrMagnitude==0,"Button release movement");
+            for(int i=0;i<30;i++) input.Sample(Vector2.right*20,1f/60,false,false,false);
+            Check(input.Move.x>0,"Translation did not resume");
+        }
+    }
+}

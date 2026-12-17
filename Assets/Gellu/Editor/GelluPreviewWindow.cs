@@ -1,0 +1,193 @@
+using UnityEditor;
+using UnityEngine;
+
+namespace Gellu
+{
+    // The window reads the selected component. All simulation, paint and
+    // view state belong to this window and never enter the saved scene.
+    public sealed class GelluPreviewWindow : EditorWindow
+    {
+        [SerializeField] GelluGame source;
+        [SerializeField] Vector3 angles;
+        [SerializeField] float zoom=1;
+        [SerializeField] Pose pose=Pose.Straight;
+        [SerializeField] PreviewMotion motion=PreviewMotion.Still;
+        static readonly GUIContent[] motionModes={
+            new GUIContent("Still","Center Gellu and stop screen movement"),
+            new GUIContent("Drag","Drag Gellu around the view and release to stop"),
+            new GUIContent("Auto","Repeat a sequence of starts, turns and stops")
+        };
+        static readonly string[] poseNames={"Spread","Straight","Squat"};
+        static readonly GUIContent slowLabel=new GUIContent("\u00bc\u00d7","Slow motion");
+        static readonly GUIContent pickupLabel=new GUIContent("+17 Goop","Collect one pickup. Missing paint regrows first.");
+        static readonly GUIContent layerLabel=new GUIContent("+100 Goop","Collect enough for a whole layer on an intact body.");
+        static readonly GUIContent resetGoopLabel=new GUIContent("Reset Goop","Clear cuts and return to Starting Goop.");
+        GelluStudio studio;
+        int dragControl;
+        bool paused, slow;
+        double lastFrame;
+
+        public static void Open(GelluGame game)
+        {
+            var window=GetWindow<GelluPreviewWindow>("Gellu Preview");
+            window.minSize=new Vector2(310,405);
+            window.Release();
+            window.source=game;
+            window.Show();
+            window.Focus();
+        }
+
+        void Release()
+        {
+            StopDrag();
+            studio?.Dispose();
+            studio=null;
+        }
+
+        void OnLostFocus() => StopDrag();
+
+        void StopDrag()
+        {
+            if(dragControl!=0 && GUIUtility.hotControl==dragControl) GUIUtility.hotControl=0;
+            dragControl=0;
+        }
+
+        void SetMotion(PreviewMotion next)
+        {
+            if(motion==next) return;
+            StopDrag();
+            motion=next;
+            studio.SetMotion(motion);
+        }
+
+        void ViewInput(Rect rect)
+        {
+            int id=GUIUtility.GetControlID(FocusType.Passive,rect);
+            var e=Event.current;
+            bool move=motion==PreviewMotion.Drag;
+            bool enabled=!move || !paused;
+            if(enabled) EditorGUIUtility.AddCursorRect(rect,move ? MouseCursor.MoveArrow : MouseCursor.Orbit);
+            // Keep the drag if the pointer crosses the toolbar or a slider.
+            // Ignore a drag that started outside the canvas.
+            if(dragControl!=0 && (e.rawType==EventType.Ignore || GUIUtility.hotControl!=dragControl))
+                StopDrag();
+            switch(e.GetTypeForControl(id))
+            {
+                case EventType.ScrollWheel when rect.Contains(e.mousePosition):
+                    zoom=Mathf.Clamp(zoom*Mathf.Exp(-.04f*e.delta.y),.55f,2.6f);
+                    e.Use();
+                    break;
+                case EventType.MouseDown when enabled && e.button==0 && rect.Contains(e.mousePosition):
+                    GUIUtility.hotControl=dragControl=id;
+                    e.Use();
+                    break;
+                case EventType.MouseDrag when dragControl==id:
+                    if(move)
+                        studio.Drag(new Vector2(e.delta.x,-e.delta.y)/Mathf.Max(1,rect.height));
+                    else
+                    {
+                        angles.x=Mathf.DeltaAngle(0,angles.x+e.delta.y*.55f);
+                        angles.y=Mathf.DeltaAngle(0,angles.y+e.delta.x*.55f);
+                    }
+                    e.Use();
+                    break;
+                case EventType.MouseUp when dragControl==id && e.button==0:
+                    StopDrag();
+                    e.Use();
+                    break;
+            }
+        }
+
+        void OnEnable() => EditorApplication.update+=Animate;
+        void OnDisable()
+        {
+            EditorApplication.update-=Animate;
+            Release();
+        }
+
+        void Animate()
+        {
+            if(!source || EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                Release();
+                return;
+            }
+            if(EditorApplication.timeSinceStartup-lastFrame>=1.0/60) Repaint();
+        }
+
+        void OnGUI()
+        {
+            if(!source || EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                EditorGUILayout.HelpBox("In Edit Mode, open the preview from Gellu Game on the Main Camera.",MessageType.Info);
+                return;
+            }
+            if(studio==null)
+            {
+                studio=new GelluStudio(pose);
+                studio.SetMotion(motion);
+            }
+            using(new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                paused=GUILayout.Toggle(paused,paused ? "Resume" : "Pause",EditorStyles.toolbarButton,GUILayout.Width(62));
+                slow=GUILayout.Toggle(slow,slowLabel,EditorStyles.toolbarButton,GUILayout.Width(38));
+                var next=(Pose)GUILayout.Toolbar((int)pose,poseNames,EditorStyles.toolbarButton);
+                if(next!=pose)
+                {
+                    pose=next;
+                    studio.Switch(next,paused ? 0 : source.poseTime);
+                }
+            }
+
+            using(new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                GUILayout.Label("Movement",EditorStyles.miniLabel,GUILayout.Width(68));
+                SetMotion((PreviewMotion)GUILayout.Toolbar((int)motion,motionModes,EditorStyles.toolbarButton));
+            }
+
+            using(new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
+            {
+                GUILayout.Label($"Goop   {studio.Score:0.0}",EditorStyles.miniLabel,GUILayout.Width(78));
+                if(GUILayout.Button(pickupLabel,EditorStyles.toolbarButton)) { paused=false; studio.Collect(17); }
+                if(GUILayout.Button(layerLabel,EditorStyles.toolbarButton)) { paused=false; studio.Collect(100); }
+                if(GUILayout.Button(resetGoopLabel,EditorStyles.toolbarButton)) studio.ResetGoop();
+            }
+
+            Rect rect=GUILayoutUtility.GetRect(1,1,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
+            ViewInput(rect);
+            if(Event.current.type==EventType.Repaint && rect.width>1 && rect.height>1)
+            {
+                double now=EditorApplication.timeSinceStartup;
+                float dt=paused ? 0 : Mathf.Min(.075f,(float)(now-lastFrame));
+                lastFrame=now;
+                float scale=Mathf.Min(EditorGUIUtility.pixelsPerPoint,1100/Mathf.Max(rect.width,rect.height));
+                var image=studio.Draw(source,slow ? dt*.25f : dt,angles,zoom,Mathf.RoundToInt(rect.width*scale),Mathf.RoundToInt(rect.height*scale));
+                GUI.DrawTexture(rect,image);
+            }
+            string hint=motion==PreviewMotion.Drag
+                ? (paused ? "Resume to drag Gellu" : "Drag to move    \u00b7    Release to stop    \u00b7    Scroll to zoom")
+                : (angles.x==0 && angles.y==0 ? "Game view    \u00b7    Drag to rotate    \u00b7    Scroll to zoom"
+                                              : "Volume preview    \u00b7    Reset View for game shading");
+            EditorGUILayout.LabelField(hint,EditorStyles.centeredGreyMiniLabel);
+            float labelWidth=EditorGUIUtility.labelWidth;
+            EditorGUIUtility.labelWidth=42;
+            angles.x=EditorGUILayout.Slider("X",angles.x,-180,180);
+            angles.y=EditorGUILayout.Slider("Y",angles.y,-180,180);
+            angles.z=EditorGUILayout.Slider("Z",angles.z,-180,180);
+            zoom=EditorGUILayout.Slider("Zoom",zoom,.55f,2.6f);
+            EditorGUIUtility.labelWidth=labelWidth;
+            using(new EditorGUILayout.HorizontalScope())
+            {
+                if(GUILayout.Button("Reset View")) {angles=default; zoom=1; SetMotion(PreviewMotion.Still);}
+                if(GUILayout.Button(studio.CutActive ? "Replay Cut" : "Test Cut"))
+                {
+                    paused=false;
+                    studio.Cut();
+                }
+                using(new EditorGUI.DisabledScope(!studio.CutActive))
+                    if(GUILayout.Button("Regrow")) { paused=false; studio.Regrow(); }
+            }
+            EditorGUILayout.Space();
+        }
+    }
+}

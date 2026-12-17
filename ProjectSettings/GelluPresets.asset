@@ -1,0 +1,24 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &1
+MonoBehaviour:
+  m_ObjectHideFlags: 53
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8c5f65d864d29594681ba6d3996abf15, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp-Editor::Gellu.GelluPresets
+  shapes:
+    entries:
+    - name: Recovered look
+      data: '{"head":{"crownRadius":0.23000000417232513,"baseRadius":0.2303999960422516,"length":0.21799999475479126,"rise":0.28139999508857727},"torso":{"taper":0.0,"chestHeight":0.6499999761581421,"chestRadius":0.40230000019073486,"length":0.9589999914169312,"hipLift":0.0,"hipRadius":0.25999999046325684,"bottomProtrusion":0.0,"limbCrease":0.46000000834465027,"shoulderSpread":0.8840000033378601,"shoulderLift":-0.021700000390410423,"legSpread":0.5720000267028809},"arms":{"overallLength":1.0,"camber":0.0,"taper":0.0,"upperLength":0.5699999928474426,"lowerLength":0.5559999942779541,"bendSoftness":0.1599999964237213,"rootRadius":0.1289999932050705,"jointRadius":0.09399999678134918,"endRadius":0.06700000166893005,"tipLength":0.10999999940395355,"tipRadius":0.07599999755620956,"tipTaper":0.0,"tipCurl":0.0},"legs":{"overallLength":1.0,"camber":0.0,"taper":0.0,"upperLength":0.5787000060081482,"lowerLength":0.5985999703407288,"bendSoftness":0.18649999797344208,"rootRadius":0.12999999523162842,"jointRadius":0.10499999672174454,"endRadius":0.06120000034570694,"tipLength":0.10809999704360962,"tipRadius":0.06909999996423721,"tipTaper":0.0,"tipCurl":-23.0}}'
+    - name: Long stride
+      data: '{"head":{"crownRadius":0.23430000245571136,"baseRadius":0.2680000066757202,"length":0.22089999914169312,"rise":0.2791999876499176},"torso":{"taper":-0.23499999940395355,"chestHeight":0.6499999761581421,"chestRadius":0.40230000019073486,"length":0.9589999914169312,"hipLift":0.13300000131130219,"hipRadius":0.29179999232292175,"bottomProtrusion":0.08269999921321869,"limbCrease":0.3540000021457672,"shoulderSpread":0.9980000257492065,"shoulderLift":-0.021700000390410423,"legSpread":0.5720000267028809},"arms":{"overallLength":1.0,"camber":-6.699999809265137,"taper":0.5299999713897705,"upperLength":0.5699999928474426,"lowerLength":0.5559999942779541,"bendSoftness":0.1599999964237213,"rootRadius":0.1289999932050705,"jointRadius":0.09399999678134918,"endRadius":0.06700000166893005,"tipLength":0.10999999940395355,"tipRadius":0.07599999755620956,"tipTaper":-0.23999999463558197,"tipCurl":20.600000381469727},"legs":{"overallLength":1.0720000267028809,"camber":-4.699999809265137,"taper":0.746999979019165,"upperLength":0.48330000042915344,"lowerLength":0.5180000066757202,"bendSoftness":0.18649999797344208,"rootRadius":0.17149999737739563,"jointRadius":0.13259999454021454,"endRadius":0.10700000077486038,"tipLength":0.11840000003576279,"tipRadius":0.0949999988079071,"tipTaper":0.906000018119812,"tipCurl":-2.799999952316284}}'
+  liquids:
+    entries:
+    - name: Recovered look
+      data: '{"internalFlow":{"strength":0.5009999871253967,"circulationSpeed":0.6600000262260437,"lobeSize":1.218999981880188,"inertia":1.0,"viscosity":1.6390000581741333,"surfacePush":1.0,"cutRecoil":1.0,"cutSettleTime":0.550000011920929},"baseInk":{"r":1.0,"g":0.550000011920929,"b":0.0949999988079071,"a":1.0},"surfaceFlow":0.42399999499320984,"bounce":1.0,"shedding":1.0}'

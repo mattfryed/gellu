@@ -1,6 +1,6 @@
-// The active obstacle and the three upcoming planes. Each transform
-// contains the screen center and the inverse projected right axis.
-float4 _GateFrames[4], _Portals[4], _Panels[4], _FutureBones[3*SEGMENTS];
+// Four gate transforms plus two more tunnel sections for long turns.
+// Each contains the screen center and the inverse projected right axis.
+float4 _GateFrames[6], _Portals[4], _Panels[4], _FutureBones[3*SEGMENTS];
 float4 _ExitFrame, _TunnelEnd;
 static const float2 aperture=float2(7.1,3.98);
 
@@ -10,14 +10,13 @@ float lineAt(float d,float width,float aa)
 }
 
 #include "ObstacleMaterials.hlsl"
+#include "Pickup.hlsl"
 
 FinishSurface finishInFrame(float2 p,float2 local,float4 frame,float pixel)
 {
     float2 axis=normalize(frame.zw);
     float2 ray=localPoint(p,float4(0,0,axis))*_Flight.x;
-    FinishSurface hit=finishSurface(local,ray,pixel);
-    hit.slope=screenAxis(hit.slope,float4(0,0,axis));
-    return hit;
+    return finishSurface(local,ray,pixel);
 }
 
 float tubeDistance(float d,int kind)
@@ -37,17 +36,41 @@ float panelField(float2 q,float4 panel)
     return d-panel.z;
 }
 
-float3 distantPlane(float3 bg,int kind,float2 p,float2 local,float d,float pixel,float depth,int slot)
+// Evaluate the glass contour at the point on the tunnel receiving its
+// light. The gap along the track and the distance to the nearest tube
+// are both in wall units. A centered gate can light the floor without
+// the hot contact reflection of an echo that actually meets the wall.
+float3 neonOnWall(float3 bg,float3 hit,float depth,int kind,int panel)
+{
+    float z=depth*_TunnelRange.x;
+    float dz=hit.z-z;
+    float strength=_TunnelShade.w*_Neon.w*(1-smoothstep(2.8,4,depth));
+    [branch] if(abs(dz)>=8 || strength<=0) return bg;
+    float d;
+    if(panel<0) d=field(localPoint(hit.xy,_Hole));
+    else d=panelField(localPoint(hit.xy,_Portals[panel]),_Panels[panel]);
+    float gap=tubeDistance(d,kind);
+    float r2=gap*gap+dz*dz;
+    float hot=exp(-5*r2);
+    float pool=exp(-.10*r2)*.245+.34*exp(-.64*r2);
+    float focus=exp(-.65*dz*dz-.045*gap*gap);
+    float reflection=.095*focus+.56*hot;
+    float power=strength*transmission(hit.z)*(1-smoothstep(5,8,abs(dz)));
+    // At the cut end, a small recessed seat surrounds the bright glass.
+    float contact=exp(-46*r2);
+    float3 light=_Neon.rgb*(pool+reflection)+(.23*hot+.49*contact)*lerp(_Neon.rgb,1,.78);
+    return bg*(1-.48*saturate(power)*contact)+power*light;
+}
+
+float3 distantPlane(float3 bg,int kind,float3 shell,float2 local,float d,float pixel,float depth,int slot)
 {
     float fade=1-smoothstep(2.8,4,depth);
-    float fog=fade/(1+.69*depth*depth);
-    if(kind==3)
-        return lerp(bg,float3(.05,1,.64),fog*(1-smoothstep(.18-pixel,.18+pixel,d)));
+    float fog=fade*transmission(depth*_TunnelRange.x)/(1+.54*depth*depth);
     if(kind==2)
     {
         float trim=smoothstep(-pixel,.18+pixel,d);
         float3 face=_Enamel.rgb*(.62+.024*local.y)*(.42+.58*trim);
-        return divider(bg,face,p,local,d,pixel,depth,slot);
+        return divider(bg,face,local,d,pixel,depth,slot,shell);
     }
     float r=abs(tubeDistance(d,kind));
     float weight=kind==1 && d>.5*_Rules.w ? .45 : 1;
@@ -59,14 +82,11 @@ float3 distantPlane(float3 bg,int kind,float2 p,float2 local,float d,float pixel
     return bg+weight*fog*((.64*_Neon.rgb+.12)*rim+.119*_Neon.rgb*_Neon.w*exp(-8*r));
 }
 
-float3 distantGates(float2 p,float aa)
+float3 distantGates(float2 p,float aa,float3 shell)
 {
     float2 endPoint=localPoint(p,_TunnelEnd);
-    float boundary=porcelainBorder(endPoint);
     float pixel=aa*length(_TunnelEnd.zw);
-    float3 endLight=_TunnelColors[6].rgb;
-    float3 sides=tunnelSurface(p,endPoint,boundary,_TunnelColors[4].rgb,endLight);
-    float3 c=lerp(luminousFace(endPoint,endLight),sides,smoothstep(-pixel,pixel,boundary));
+    float3 c=divider(0,0,endPoint,2,pixel,_TunnelRange.y,4,shell);
     [loop] for(int i=2;i>=0;i--)
     {
         float4 panel=_Panels[i];
@@ -74,22 +94,28 @@ float3 distantGates(float2 p,float aa)
         if(kind<0) continue;
         float4 frame=_GateFrames[1+i];
         float2 local=localPoint(p,frame);
+        float depth=_Flight.z+i+1;
+        if(kind<2) c=neonOnWall(c,shell,depth,kind,i);
         // A solid divides the entire tunnel. Its exterior also occludes
         // more distant geometry on the far side of a bend.
-        if(kind!=2 && kind!=4 && porcelainBorder(local)>0) continue;
+        if(kind!=2 && kind!=4 && (porcelainBorder(local)>0 || shell.z<depth*_TunnelRange.x)) continue;
         float2 q=localPoint(local,_Portals[i]);
         float footprint=aa*length(frame.zw);
-        float depth=_Flight.z+i+1;
         if(kind==4)
         {
             FinishSurface hit=finishInFrame(p,local,frame,footprint);
-            c=porcelain(c,p,local,2,2,footprint,depth,hit,i+1);
+            c=porcelain(c,p,local,2,2,footprint,depth,hit,i+1,shell);
             continue;
         }
-        float limit=3.2+panel.z+(kind==1 ? 3*_Rules.w : 0);
-        float d=kind==3 ? length(q) : 10;
-        [branch] if(kind<3 && max(abs(q.x),abs(q.y))<=limit) d=panelField(q,panel);
-        c=distantPlane(c,kind,p,local,d,footprint,depth,i+1);
+        if(kind<3)
+        {
+            float limit=3.2+panel.z+(kind==1 ? 3*_Rules.w : 0);
+            float d=10;
+            [branch] if(max(abs(q.x),abs(q.y))<=limit) d=panelField(q,panel);
+            c=distantPlane(c,kind,shell,local,d,footprint,depth,i+1);
+        }
+        if(kind!=2)
+            c=drawPickup(c,p,local,_Portals[i].xy,frame.zw,kind,footprint,depth,i+1);
     }
     return c;
 }
@@ -121,12 +147,12 @@ float3 neonPlane(float3 bg,float2 p,float2 local,float d,int kind,float pixel,
         }
         tube=lerp(tube,soft,smoothstep(.22,1.25,blur/_Rules.z));
     }
-    return lerp(bg,tube,inside);
+    return lerp(bg,tube,inside*transmission(depth*_TunnelRange.x));
 }
 
 // Keep the plane on the camera track. For a wall, expand both faces of
 // the hole by the same distance, retaining the glazed cross-section.
-float3 passingPlane(float3 bg,float2 p,float aa,inout float3 tubeLight,out float guide)
+float3 passingPlane(float3 bg,float2 p,float aa,float3 shell,inout float3 tubeLight,out float guide)
 {
     guide=1;
     float4 panel=_Panels[3];
@@ -149,7 +175,7 @@ float3 passingPlane(float3 bg,float2 p,float aa,inout float3 tubeLight,out float
         float2 nearPoint=p*(1-_FinishParams.y*_Flight.x/inv);
         float2 front=localPoint(nearPoint,_ExitFrame);
         float frontD=panelField(localPoint(front,_Portals[3]),panel)-panel.w;
-        color=porcelain(bg,p,local,d,frontD,pixel,-progress,(FinishSurface)0,5);
+        color=porcelain(bg,p,local,d,frontD,pixel,-progress,(FinishSurface)0,5,shell);
         // With a long lens, the expanding aperture can reach the cove
         // before the outer rim has left the screen. Clear the cove too.
         float outside=porcelainBorder(local);
@@ -168,7 +194,8 @@ float3 passingPlane(float3 bg,float2 p,float aa,inout float3 tubeLight,out float
     {
         float blur=_FinishParams.w*travel*(.18+1.15*travel);
         float3 reflected;
-        color=neonPlane(bg,p,local,d,kind,pixel,0,blur,reflected);
+        float3 lit=neonOnWall(bg,shell,-progress,kind,3);
+        color=neonPlane(lit,p,local,d,kind,pixel,0,blur,reflected);
         tubeLight+=reflected*(1-smoothstep(0,.32,life));
         opacity=1-smoothstep(.24,.86,life);
         edge=lineAt(tubeDistance(d,kind),_Rules.z,pixel)*(1-smoothstep(.015,.14,blur));
@@ -187,9 +214,11 @@ float3 passingPlane(float3 bg,float2 p,float aa,inout float3 tubeLight,out float
 float3 perspectiveField(float2 p,float aa,out float3 tubeLight)
 {
     tubeLight=0;
-    float3 c=distantGates(p,aa);
-    float3 background=c;
+    float3 shell=tunnelHit(p);
+    float3 c=distantGates(p,aa,shell);
     int kind=(int)_Rules.x;
+    if(kind<2) c=neonOnWall(c,shell,_Flight.z,kind,-1);
+    float3 background=c;
     float4 frame=_GateFrames[0];
     float scale=rsqrt(dot(frame.zw,frame.zw));
     float2 local=localPoint(p,frame);
@@ -204,32 +233,27 @@ float3 perspectiveField(float2 p,float aa,out float3 tubeLight)
         float frontD=kind==2 ? field(localPoint(localPoint(nearPoint,frame),_Hole)) : 10;
         FinishSurface hit=(FinishSurface)0;
         [branch] if(kind==4) hit=finishInFrame(p,local,frame,pixel);
-        c=porcelain(c,p,local,wallD,frontD,pixel,_Flight.z,hit,0);
+        c=porcelain(c,p,local,wallD,frontD,pixel,_Flight.z,hit,0,shell);
     }
     else if(kind<2)
     {
         c=neonPlane(c,p,local,wallD,kind,pixel,_Flight.z,0,tubeLight);
     }
-    if(kind==3 || kind<2)
-    {
-        float r=length(q);
-        c+=float3(.04,.44,.28)*exp(-r*6);
-        c=lerp(c,float3(.12,1,.63),1-smoothstep(-aa,aa,(r-.18)*scale));
-        c+=float3(.12,.55,.38)*lineAt((r-.25-.045*sin(_Time.y*5))*scale,.008,aa);
-    }
     // The next obstacle also changes roles on a crossing. Ease in its
-    // detailed material and pickup from the exact distant representation.
-    [branch] if(_Flight.z>.86 && kind<4)
+    // detailed material from the exact distant representation.
+    [branch] if(_Flight.z>.86 && kind<3)
     {
         float3 farColor=background;
         if(kind==2 || porcelainBorder(local)<=0)
-            farColor=distantPlane(background,kind,p,local,kind==3 ? length(q) : wallD,pixel,_Flight.z,0);
+            farColor=distantPlane(background,kind,shell,local,wallD,pixel,_Flight.z,0);
         float detail=1-smoothstep(.86,1,_Flight.z);
         c=lerp(farColor,c,detail);
         tubeLight*=detail;
     }
+    if((kind==3 || kind<2) && porcelainBorder(local)<=0)
+        c=drawPickup(c,p,local,_Hole.xy,frame.zw,kind,pixel,_Flight.z,0);
     float throughOpening;
-    c=passingPlane(c,p,aa,tubeLight,throughOpening);
+    c=passingPlane(c,p,aa,shell,tubeLight,throughOpening);
     if(kind<3)
     {
         // This guide stays exactly on the CPU opening through every bend.

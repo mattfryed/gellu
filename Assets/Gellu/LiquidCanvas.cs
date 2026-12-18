@@ -12,6 +12,10 @@ namespace Gellu
         public readonly Texture2D cells=Map(Goop.Size);
         readonly Texture2D cutCopy=Map(Goop.Size), pressure=Map(PaintWaves.Size);
         readonly Texture2D sections=Map(Goop.Size);
+        static readonly int FilmHeight=Shader.PropertyToID("_FilmHeight");
+        RenderTexture film;
+        float heightTime=-1, heightSpread;
+        int heightRevision;
         FinalPrint print;
         PrintDistance printDistance;
 
@@ -37,11 +41,37 @@ namespace Gellu
 
         public void CapturePrint(Goop goop,Vector4 player,int seed,Vector2 flow=default)
         {
+            heightTime=-1;
             printDistance??=new PrintDistance();
             printDistance.Capture(cells,goop.Score<10);
             field.SetTexture("_PrintDistance",printDistance.map);
             print??=new FinalPrint();
             print.Capture(field,goop,player,seed,flow);
+        }
+
+        // The wall and paint live in one procedural draw. The camera depth
+        // buffer sees only the quad, so capture the wet relief in wall space.
+        public void DrawPrintHeight(float time,float spread,int revision)
+        {
+            // After the last strand has gathered, only the highlights move.
+            // Moving the lamp never invalidates a wall-space height map.
+            time=Mathf.Min(3,time);
+            if(film && film.IsCreated() && heightTime==time && heightSpread==spread && heightRevision==revision)
+                return;
+            if(!film)
+                film=new RenderTexture(1024,576,0,RenderTextureFormat.RGHalf,RenderTextureReadWrite.Linear)
+                    {wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear,hideFlags=HideFlags.HideAndDontSave};
+            var saved=RenderTexture.active;
+            try
+            {
+                field.SetTexture(FilmHeight,null);
+                Graphics.Blit(null,film,field,2);
+                field.SetTexture(FilmHeight,film);
+                heightTime=time;
+                heightSpread=spread;
+                heightRevision=revision;
+            }
+            finally { RenderTexture.active=saved; }
         }
 
         public void RecordCut()
@@ -65,6 +95,14 @@ namespace Gellu
             field.SetVector("_SectionState",new Vector4(goop.ShowingSections ? 1 : 0,goop.PeelTime,0,0));
             if(dirty || !body.IsCreated()) DrawBody(goop,rig);
             goop.pickups.Bind(field,goop);
+        }
+
+        // A bare, uncut actor has no queued pickups or damage to advance.
+        internal void DrawProjection(Goop goop,Silhouette rig,Goop.Projection projection,bool dirty)
+        {
+            projection.Raster(goop,rig,cells,dirty);
+            Filter(body);
+            field.SetFloat("_Crease",rig.Shape.torso.limbCrease);
         }
 
         void DrawBody(Goop goop,Silhouette rig)
@@ -101,6 +139,7 @@ namespace Gellu
             Release(pressure);
             Release(sections);
             Release(printDistance?.map);
+            Release(film);
             Release(horizontal);
             Release(body);
             Release(debris);

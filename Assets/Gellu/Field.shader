@@ -4,6 +4,7 @@ Shader "Gellu/Field"
     Properties
     {
         [HideInInspector] _MainTex ("Cell atlas", 2D) = "black" {}
+        [HideInInspector] _FilmHeight ("Wet relief in wall space", 2D) = "black" {}
         [HideInInspector] _PrintDistance ("Impact distance", 2D) = "white" {}
         [HideInInspector] _GelluType ("Finish lettering distance", 2D) = "white" {}
         [HideInInspector] _PressureMap ("Local paint pressure", 2D) = "black" {}
@@ -87,6 +88,28 @@ Shader "Gellu/Field"
                 // so empty texels never turn into a ring of fresh paint.
                 order/=lerp(max(.0001,sum.x),total.x,_BlurAxis.x);
                 return float4(cover,order,sum/total);
+            }
+            ENDHLSL
+        }
+
+        // One wall-space height field for all receivers. Explicit blit only.
+        Pass
+        {
+            Name "PrintHeight"
+            Tags { "LightMode"="GelluPrintHeight" }
+            Cull Off ZWrite Off ZTest Always
+            HLSLPROGRAM
+            #pragma target 4.0
+            #pragma vertex vert_img
+            #pragma fragment Height
+            // This pass uses the letter and footprint SDFs without _Body.
+            #define sampler_Body sampler_linear_clamp
+            #include "UnityCG.cginc"
+            #include "LiquidField.hlsl"
+            #include "CourseView.hlsl"
+            float2 Height(v2f_img input) : SV_Target
+            {
+                return printHeight((input.uv-.5)*filmSpan);
             }
             ENDHLSL
         }

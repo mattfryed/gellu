@@ -1,8 +1,14 @@
 # Gellu
 
+The [game design document](Docs/Gellu-GDD.md) covers the player experience, course and scoring rules, visual systems, authoring workflow and implementation notes.
+
 Local Unity 6000.7.0f1 URP prototype for the Get Tilted controller. Double-click **Open-Gellu.cmd** from the project folder on Windows. Alternatively add this folder in Unity Hub, choose **Gellu > Open prototype**, and press Play.
 
 ## First test
+
+Press Play to see five Gellus tumble into the title. The colors follow **Base Ink** and the four **Goop Layers** inks from left to right. The letters share the player's body radii, joint blending and fluid settings. Each has its own currents and shedding rhythm. Watch the blue L for a few seconds to see it catch its balance. You can start while the letters are still landing.
+
+With **Practice** enabled, use **Space** for the fit test or **Enter** for the course. With **Practice** off, either button starts the course. Hold still as the five bodies merge into your selected body shape. Calibration runs during that motion. Retries and focus recovery skip the title.
 
 Click the blue triangle for the fit test or the red hexagon to start the timed course. Release the button and hold the box still for one second. The default assumes the blue triangle is wired to left click and the red hexagon to right click. Change **Main Camera → Gellu Game → Input → Swap Buttons** if needed. The stock firmware expects the board flat with USB facing away. Try a shallow angle first. A neutral warning means the controller is already sending close to full movement on one axis.
 
@@ -39,14 +45,18 @@ The thin cyan or green guide stays at the point of impact. The approaching obsta
 
 In **Perspective**, open **Main Camera > Gellu Game > Tunnel Lighting**. Each porcelain wall fills the rounded tunnel. Its opening reveals the next section's color. Neon, echo gates and pickups share the light between walls.
 
-- **Corner Radius** shapes the tunnel and the outside edge of every wall, including the finish. The hole and the cutting boundary stay fixed.
+- **Corner Radius** shapes the tunnel and the outside edge of every wall, including the finish. The default is 1.45 wall units. **Corner Shadow** shades the four rounded turns along the length of the tunnel. Neither changes the hole or cutting boundary.
 - **Brightness** controls the ambient light and its reflection on the glaze. **Glow Width** spreads the light farther along the sides, floor and ceiling.
+- **Body Reflection** controls how much of the tunnel color catches Gellu's skin, coats, shed drops and cut pieces. In the **Perspective** preview, pause near a solid wall and compare 0 (original lighting), 1 (default) and 2 (strong). The rim picks up the next section before the front does. **Glow Width** controls how gradually the colors change. **Body** and **Orthographic** keep the neutral lighting.
+- **Wall Bounce** controls reflected color on the porcelain. **Joint Shadow** darkens the seam where the plate meets the tunnel. Try a paused approach to a solid wall to balance them.
+- **Neon Spill** controls light falling onto the tunnel. Watch an off-center Echo gate pass the ceiling to see the contact points. The spill follows **Obstacle Materials > Neon Color** and **Glow**.
+- **Distance Fog** softens and darkens the view beyond Gellu. Zero disables the haze. The fit guide and foreground stay clear.
 - Edit the **Palette** swatches to choose the colors. **Cycle Seconds** sets the time per color, including the crossfade. Set it to zero to hold the colors in place. A single swatch lights the whole course.
 - The course seed shuffles the palette. Use a fixed **Seed** for repeatable comparisons. Pause the animated preview to inspect a frame and change swatches live. Use **Save Scene** in Edit Mode to keep the settings.
 
 ## Obstacle materials
 
-Use **Main Camera > Gellu Game > Obstacle Materials** with **Perspective** selected. Pause the animated preview during a bend to inspect the glass and the recessed opening. The controls are saved with the scene, independently of body and liquid presets. Orthographic keeps the original flat graphics.
+Use **Main Camera > Gellu Game > Obstacle Materials** with **Perspective** selected. Pause the animated preview during a bend to inspect the glass and the recessed opening. The controls are saved with the scene, independently of body and liquid presets. Orthographic keeps the flat gates and uses the same volumetric pickups.
 
 - **Neon Color**, **Glow** and **Glass Reflection** control the illuminated Outline and Echo tubes. The glass spans the cutting band. The light outside it is harmless.
 - **Porcelain Color**, **Wall Thickness**, **Bevel** and **Glaze** control the solid panels. Thickness changes the visible depth of the opening. The back edge stays on the original cutting boundary.
@@ -54,17 +64,26 @@ Use **Main Camera > Gellu Game > Obstacle Materials** with **Perspective** selec
 - After crossing, the porcelain opening stretches, rebounds once, then expands faster until the entire wall clears. The beveled edge stays sharp and the next guide appears through the opening. Try the quarter-speed preview to see the recoil.
 - In a timed run, a scrape leaves paint on the passing obstacle. Try grazing a wall with one arm. The paint follows the wall as Gellu moves away. The animated preview still leaves cuts to its manual controls.
 
+### Goop pickups
+
+Under **Obstacle Materials > Goop Pickups**, adjust **Pickup Size**, **Pickup Motion** (how far each lobe moves), **Pickup Speed** and **Iridescence**. Pickups use **Base Ink** and the four **Goop Layers** inks even before Gellu has collected a coat. Changing their visual size leaves the collection radius unchanged. Aim for the center.
+
+- **Motion Variation** sets how much the amplitude and speed differ between blobs. Use the same course seed to compare settings on the same pickups.
+- **Color Swirl** controls how far the gradients curl and drift. Set **Pickup Motion** to zero to watch the colors flow over a still shape. Set **Pickup Speed** to zero to freeze both.
+
 ## What to test
 
 In practice, edit **Target** on Main Camera while playing. Try 0.2 clearance, then 0.1. The thin guide marks the opening at impact. The approaching contour expands to meet it. Fit reports the fraction of surviving material inside, while outline damage counts only material struck by a line. Try **Echo** to see three damaging offsets. Each run shuffles six bends after the intro. Set **Bend Strength** to zero to test the straight version. Toggle **Show Pose** to compare the HUD.
 
 Move sideways and stop at the screen edge. The limbs should trail, swing forward and settle even if you keep tilting. Fit and cuts follow the bent body. The opening keeps its resting shape.
 
-Hold both buttons to start a 40-event course lasting 88.65 seconds. Follow the progress bar at the top. Clear an outline cleanly while covering its center for 6 goop. Standalone green pickups restore 17. Solid walls remove everything outside. The base tier holds 100. Each pickup adds to the score immediately. Paint repairs missing cells first. Every 100 surplus goop adds a coat. At zero you lose. The last plane stamps the surviving score. Set **Starting Goop** to 150 to test half a paint tier. **Seed** 0 varies each run. Other values reproduce a route.
+Hold both buttons to start a 40-event course lasting 88.65 seconds. Follow the progress bar at the top. Clear an outline cleanly while covering its center for 6 goop. The larger standalone blobs restore 17. Solid walls remove everything outside. The base tier holds 100. Each pickup adds to the score immediately. Paint repairs missing cells first. Every 100 surplus goop adds a coat. At zero you lose. The last plane stamps the surviving score. Set **Starting Goop** to 150 to test half a paint tier. **Seed** 0 varies each run. Other values reproduce a route.
 
 ## Preview the final splat
 
 In **Open Animated Preview**, pick a pose, set Z rotation and click **Test Splat**. Try it during a turn in **Auto** to see how sideways motion directs the spray. The outermost coat hits first and spreads farthest. A ripple travels out from the center as the colors stretch into sheets. The strands contract along their original paths, and neighboring drops round out and merge where they landed. The base ink keeps the shape of the surviving pose, including cuts.
+
+In **Main Camera > Gellu Game > Finish lighting**, assign a Point, Spot or Directional Light or choose **Create Finish Light**. Pause **Test Splat** and move **Finish Light** in the Hierarchy. World X and Z run across the ceramic, and positive Y lifts the source toward the camera. A directional light responds to rotation. Try switching Shadows between None, Hard and Soft on the Light. **Emitter Radius** softens cast shadows in Soft mode. **Indirect Fill** sets how much light remains in shadow. An empty light slot uses a default upper-left point light for the preview and creates its equivalent at runtime.
 
 Try **+17 Goop** and **+100 Goop** while viewing the print. Both replay the impact. Use **Replay Splat** at quarter speed to inspect the layers. **Back** resumes the previous view with your preview goop. For a repeatable spray the preview uses seed 1 when the scene seed is zero.
 

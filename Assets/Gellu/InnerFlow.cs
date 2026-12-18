@@ -71,6 +71,8 @@ namespace Gellu
             phase=twist=turnRate=0;
         }
 
+        internal void OffsetIdle(float seconds) => phase=seconds*Settings.circulationSpeed;
+
         public void Stir(Vector2 impulse)
         {
             velocity=Vector2.ClampMagnitude(velocity+impulse,5);

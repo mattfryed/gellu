@@ -140,14 +140,15 @@ namespace Gellu
             bounds[limb] = new Vector4(min.x,min.y,max.x,max.y);
         }
 
-        void Segment(int i, Vector2 start, Vector2 end, float r0, float r1,float length)
+        internal void Segment(int i, Vector2 start, Vector2 end, float r0, float r1,float length)
         {
             bones[i] = new Vector4(start.x,start.y,end.x,end.y);
             float lengthSq = (end-start).sqrMagnitude;
             restLength[i]=length;
             stretch[i]=Mathf.Sqrt(lengthSq)/length-1;
             float dr = r1-r0;
-            profiles[i] = new Vector4(r0,r1,1/lengthSq,dr/Mathf.Sqrt(lengthSq-dr*dr));
+            // A foreshortened limb can project one cap entirely into the other.
+            profiles[i] = new Vector4(r0,r1,1/Mathf.Max(1e-8f,lengthSq),dr/Mathf.Sqrt(Mathf.Max(1e-8f,lengthSq-dr*dr)));
         }
 
         public static Vector2 Rotate(Vector2 v, float degrees)

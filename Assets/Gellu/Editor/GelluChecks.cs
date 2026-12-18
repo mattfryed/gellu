@@ -37,9 +37,120 @@ namespace Gellu
             Run();
             var shader=AssetDatabase.LoadAssetAtPath<Shader>("Assets/Gellu/Field.shader");
             Check(shader && !ShaderUtil.ShaderHasError(shader),"Field shader has errors");
+            CheckTitle();
             CheckLiquid(shader);
             if(!EditorApplication.isPlayingOrWillChangePlaymode) CheckStudio();
             Debug.Log("Gellu checks passed");
+        }
+
+        static void CheckTitle()
+        {
+            var shader=Resources.Load<Shader>("GelluTitle");
+            Check(shader && !ShaderUtil.ShaderHasError(shader),"Missing or invalid title shader");
+            var sequence=new TitleSequence();
+            var rig=new Silhouette();
+            Check(sequence.actors.Length==5 && sequence.frames.Length==5,"Expected five title bodies");
+            Vector2[] Sample(float time,float merge=0,bool held=false)
+            {
+                sequence.Sample(rig,time,merge,16f/9);
+                var toes=new Vector2[TitleSequence.Count];
+                float edge=-sequence.Screen.x;
+                for(int i=0;i<TitleSequence.Count;i++)
+                {
+                    var actor=sequence.actors[i];
+                    var frame=sequence.frames[i];
+                    Check(frame.z>0 && frame.sqrMagnitude<float.PositiveInfinity,"Invalid title frame");
+                    float scale=1/(frame.z*Goop.Span);
+                    float left=float.PositiveInfinity, right=float.NegativeInfinity;
+                    Vector2 World(Vector2 local,float radius)
+                    {
+                        var offset=Silhouette.Rotate(local,frame.w);
+                        Check(Mathf.Max(Mathf.Abs(local.x),Mathf.Abs(local.y))+radius<Goop.Span*.5f &&
+                            Mathf.Max(Mathf.Abs(offset.x),Mathf.Abs(offset.y))+radius<Goop.Span*.5f,
+                            "Title body clips the paint atlas or the rotated image");
+                        var p=(Vector2)frame+scale*offset;
+                        left=Mathf.Min(left,p.x-scale*radius);
+                        right=Mathf.Max(right,p.x+scale*radius);
+                        if(held) Check(Mathf.Abs(p.y)+scale*radius<sequence.Screen.y,"Title body off screen");
+                        return p;
+                    }
+                    for(int j=0;j<Silhouette.Count;j++)
+                    {
+                        var bone=actor.bones[j];
+                        var r=actor.profiles[j];
+                        Check(bone.sqrMagnitude<float.PositiveInfinity && r.sqrMagnitude<float.PositiveInfinity &&
+                            r.x>0 && r.y>0 && r.z>0,"Invalid title bone or profile");
+                        Check(r.x==rig.profiles[j].x && r.y==rig.profiles[j].y,"Title lost the player's body profile");
+                        var a=World(bone,r.x);
+                        var b=World(new Vector2(bone.z,bone.w),r.y);
+                        if(j==Silhouette.TipIndex(1)) toes[i]=b;
+                        if(merge>=TitleSequence.Duration)
+                            Check(Vector4.Distance(new Vector4(a.x,a.y,b.x,b.y),rig.bones[j])<.001f,
+                                "Title missed the player's pose at handoff");
+                    }
+                    if(held) Check(edge<left && left<right && right<sequence.Screen.x,"Title letters overlap or collapse");
+                    edge=right;
+                }
+                return toes;
+            }
+            Sample(.45f);
+            var idle=Sample(2.75f,held:true);
+            var slip=Sample(4.17f,held:true);
+            Check(slip[3].x-idle[3].x>.2f && Mathf.Abs(slip[2].x-idle[2].x)<.12f,
+                "The raised L should tip independently of its neighbor");
+            rig.Shape.head.crownRadius=.26f;
+            rig.Shape.legs.overallLength=1.15f;
+            rig.Set(Pose.Spread);
+            for(int step=0;step<=30;step++)
+            {
+                float merge=TitleSequence.Duration*(step/30f);
+                Sample(4.17f+merge,merge);
+            }
+        }
+
+        static void CheckFinishLight(Shader shader,UnityEngine.SceneManagement.Scene scene)
+        {
+            var field=new Material(shader);
+            var source=EditorUtility.CreateGameObjectWithHideFlags("Light test",HideFlags.HideAndDontSave,typeof(Light));
+            try
+            {
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(source,scene);
+                var light=source.GetComponent<Light>();
+                void Bind() => FinishLighting.Bind(field,light,1.2f,.25f);
+                Check(field.FindPass("PrintHeight")==2,"Missing preview print height pass");
+                light.type=LightType.Point;
+                light.shadows=LightShadows.Soft;
+                light.shadowStrength=.75f;
+                light.range=10;
+                light.useColorTemperature=false;
+                light.color=Color.red;
+                light.intensity=2;
+                Bind();
+                source.transform.position=new Vector3(-3,5,2);
+                Bind();
+                Check(field.GetVector("_KeyPosition")==new Vector4(-3,2,5,.01f) &&
+                      field.GetVector("_KeyShadow")==new Vector4(1.2f,.75f,.25f,0) &&
+                      Mathf.Approximately(field.GetVector("_KeyColor").x,2),"Point light missed its range, movement or color");
+                light.type=LightType.Spot;
+                light.spotAngle=60;
+                light.innerSpotAngle=40;
+                source.transform.rotation=Quaternion.Euler(90,0,0);
+                Bind();
+                Check(field.GetVector("_KeyCone")==new Vector4(0,0,-1,Mathf.Cos(Mathf.PI/6)) &&
+                      field.GetVector("_KeyShadow").w>0,"Spot cone missed its target on the wall");
+                light.type=LightType.Directional;
+                Bind();
+                Check(field.GetVector("_KeyPosition")==new Vector4(0,0,1,0),"Sun direction depends on position");
+                light.enabled=false;
+                Bind();
+                Check((Vector3)field.GetVector("_KeyColor")==Vector3.zero && field.GetVector("_KeyShadow").y==0,
+                    "Disabled light left direct illumination or shadows");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(source);
+                UnityEngine.Object.DestroyImmediate(field);
+            }
         }
 
         static void CheckStudio()
@@ -52,6 +163,7 @@ namespace Gellu
             try
             {
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(obj,scene);
+                CheckFinishLight(shader,scene);
                 var game=obj.GetComponent<GelluGame>();
                 var list=new PresetList();
                 int slot=list.Add("First",GelluPresets.Capture(game,true));
@@ -415,15 +527,38 @@ namespace Gellu
             };
             FlightPath.BindGate(field,new Silhouette(),new Target(Gate.Echo,Pose.Squat,1,0,30,.25f,1),.5f,1);
             var rules=field.GetVector("_Rules");
+            var target=field.GetVector("_Hole");
             finish.Bind(field);
             Vector4 gas=finish.neonColor.linear, wall=finish.porcelainColor.linear;
             gas.w=finish.glow;
             wall.w=finish.glaze;
             Check(field.GetVector("_Neon")==gas && field.GetVector("_Enamel")==wall &&
                 field.GetVector("_FinishParams")==new Vector4(.75f,.625f,.125f,1),"Incorrect obstacle shader parameters");
+            Check(field.GetVector("_PickupLook")==Vector4.one,"Default pickup settings changed");
+            var flow=field.GetVector("_PickupFlow");
+            Check(flow.x==1 && flow.y==1 && flow.z==0 && flow.w>=0 && flow.w<1,"Incorrect default pickup flow");
+            finish.pickupSize=1.25f;
+            finish.pickupMotion=.75f;
+            finish.pickupSpeed=1.5f;
+            finish.iridescence=.625f;
+            finish.motionVariation=.375f;
+            finish.colorSwirl=1.25f;
+            finish.Bind(field,4,37);
+            Check(field.GetVector("_PickupLook")==new Vector4(1.25f,.75f,1.5f,.625f),"Incorrect pickup shader parameters");
+            flow=field.GetVector("_PickupFlow");
+            Check(flow.x==.375f && flow.y==1.25f && flow.z==4 && flow.w>=0 && flow.w<1,"Incorrect pickup flow parameters");
+            finish.Bind(field,5,37);
+            Check(field.GetVector("_PickupFlow")==new Vector4(.375f,1.25f,5,flow.w),"Pickup seed changed on crossing");
+            finish.Bind(field,5,83);
+            Check(field.GetVector("_PickupFlow").w!=flow.w,"Pickup flow ignored the course seed");
+            finish.pickupSpeed=0;
+            finish.motionVariation=finish.colorSwirl=0;
             finish.foregroundBlur=0;
-            finish.Bind(field);
+            finish.Bind(field,5,37);
+            Check(field.GetVector("_PickupFlow")==new Vector4(0,0,5,flow.w),"Disabling variation or swirl changed pickup identity");
+            Check(field.GetVector("_PickupLook")==new Vector4(1.25f,.75f,0,.625f),"Freezing pickups changed their appearance settings");
             Check(field.GetVector("_FinishParams").w==0,"Foreground blur could not be disabled");
+            Check(field.GetVector("_Hole")==target,"Obstacle materials moved the pickup target");
             Check(field.GetVector("_Rules")==rules,"Obstacle materials changed the cutting bands");
         }
 
@@ -466,6 +601,22 @@ namespace Gellu
             Check(field.GetVectorArray("_Panels")[3].w==0,"Neon inherited the wall expansion");
             Check(Expansion(route[wall+1].seconds)==0 && Departing()<0,"An inactive wall kept expanding");
 
+            // A distant divider has the same depth and bank on the frame
+            // it first becomes a fully drawn obstacle.
+            int divider=Array.FindIndex(route,first+4,g=>g.kind==Gate.Solid);
+            Bind(divider-4,1);
+            var horizon=field.GetVector("_TunnelEnd");
+            var range=field.GetVector("_TunnelRange");
+            Bind(divider-3,0);
+            Check(range.x==13*lens.tunnelDepth && range.y==4 &&
+                  horizon==field.GetVectorArray("_GateFrames")[3],"Tunnel depth jumped as a divider came into view");
+            int pickups=Array.FindIndex(route,first,g=>g.kind==Gate.Pickup);
+            Bind(pickups,1);
+            var turn=field.GetVectorArray("_GateFrames");
+            Check(turn.Length>=6 && field.GetVector("_TunnelRange").y==6,"Missing sections on a long turn");
+            Bind(pickups+1,0);
+            Check(turn[5]==field.GetVectorArray("_GateFrames")[4],"Tunnel bend changed at a pickup");
+
             // Inverse magnification is linear in track distance, even when
             // the times to the next two gates differ or the camera banks.
             foreach(float duration in new[]{1f,4f})
@@ -490,11 +641,16 @@ namespace Gellu
             Check(Departing()<0,"Kept a foreground plane through a second crossing");
             path.Bind(field,lens,half,null,first,0,1);
             Check(Departing()<0 && field.GetVector("_Flight").w<0,"Practice inherited a moving obstacle");
+            Check(field.GetVector("_TunnelRange")==new Vector4(13*lens.tunnelDepth,2.4f,0,0),
+                "Practice kept the course depth or ignored the changed plane spacing");
         }
 
         static void CheckTunnel(Material field)
         {
-            var lights=new TunnelLighting {cornerRadius=2,brightness=.75f,glowWidth=1.25f,cycleSeconds=5};
+            var lights=new TunnelLighting {
+                cornerRadius=2,brightness=.75f,glowWidth=1.25f,cycleSeconds=5,distanceFog=.375f,
+                cornerShadow=.5f,wallBounce=1.25f,jointShadow=.625f,neonSpill=.875f,bodyReflection=.5f
+            };
             var route=Course.Create(37);
             int wall=Array.FindIndex(route,g=>g.kind==Gate.Solid);
             Vector4[] At(int index,float seconds,int seed=37)
@@ -502,11 +658,30 @@ namespace Gellu
                 lights.Bind(field,route,index,route[index].kind,seed,seconds);
                 return field.GetVectorArray("_TunnelColors");
             }
+            var rules=field.GetVector("_Rules");
             var ahead=At(wall-1,0);
-            var settings=field.GetVector("_TunnelParams");
-            Check(settings.x==2 && settings.y==.75f && settings.z==1.25f,"Tunnel controls missed the shader");
+            Check(field.GetVector("_TunnelParams")==new Vector4(2,.75f,1.25f,.375f) &&
+                  field.GetVector("_TunnelShade")==new Vector4(.5f,1.25f,.625f,.875f),
+                  "Tunnel controls missed the shader");
+            Check(field.GetVector("_Rules")==rules,"Tunnel lighting changed the cutting bands");
             var near=At(wall,0);
+            Vector4 Body() => field.GetVector("_TunnelBody");
+            Vector4 Rim() => field.GetVector("_TunnelRim");
+            Check((Vector3)Body()==(Vector3)near[0] && Mathf.Approximately(Body().w,.65f*.375f),
+                  "Gellu missed the current room or its light intensity");
+            lights.Bind(field,route,wall,Gate.Solid,37,0,1);
+            var front=Body();
+            var edge=Rim();
+            Check(Vector3.Distance(edge,near[1])<Vector3.Distance(front,near[1]) &&
+                  (Vector3)edge!=(Vector3)near[1] && (Vector3)front!=(Vector3)near[0],
+                  "The wet edge should pick up the next room before the front");
             var past=At(wall+1,0);
+            Check(Body()==front && Rim()==edge,"Body lighting popped at a solid divider");
+            lights.Bind(field,route,wall+1,route[wall+1].kind,37,0,.5f);
+            Check((Vector3)Body()==(Vector3)past[0] && (Vector3)Rim()==(Vector3)past[0],
+                  "Previous tunnel light stayed on the player");
+            lights.Bind(field,route,wall+1,route[wall+1].kind,37,0,0,wall+1);
+            Check((Vector3)Body()==(Vector3)past[0],"Studio began with light from a skipped wall");
             Check(ahead[0]==near[0] && ahead[2]==near[1] && past[5]==near[0] && past[0]==near[1],
                 "Tunnel color jumped as a divider moved between camera slots");
             Check(past[0]==past[4],"An outline or pickup split the long tunnel section");
@@ -525,6 +700,12 @@ namespace Gellu
             Vector4 tint=lights.palette[0].linear;
             Check((Vector3)practice[0]==(Vector3)tint && practice[0]==practice[1],
                 "Practice ignored a one-color tunnel palette");
+            Check((Vector3)Body()==(Vector3)tint && (Vector3)Rim()==(Vector3)tint,
+                  "Practice lost the reflected swatch");
+            lights.bodyReflection=0;
+            lights.Bind(field,null,0,Gate.Outline,37,0);
+            Check(Body().w==0 && field.GetVectorArray("_TunnelColors")[0]==practice[0],
+                  "Disabling body reflection changed the room");
             lights.palette=Array.Empty<Color>();
             lights.Bind(field,null,0,Gate.Outline,37,0);
             Check(((Vector3)field.GetVectorArray("_TunnelColors")[0]).sqrMagnitude>0,
@@ -596,6 +777,7 @@ namespace Gellu
             try
             {
                 Check(field.FindPass("Density")==1 && field.HasProperty("_MainTex"),"Missing liquid filter pass or source");
+                Check(field.FindPass("PrintHeight")==2,"Missing game print height pass");
                 CheckObstacleMaterials(field);
                 CheckPlaneCrossing(field);
                 CheckTunnel(field);

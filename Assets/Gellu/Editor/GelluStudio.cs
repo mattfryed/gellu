@@ -278,7 +278,6 @@ namespace Gellu
             canvas.Draw(paint,rig,game.internalFlow,dt,dirty);
             if(!Printing) motion.Step(dt,rig,paint,Position,angles.z,movement,0,game.bounce,game.shedding,true);
             motion.Bind(material,game.baseInk,game.surfaceFlow,game.bounce,!Printing);
-            game.obstacleMaterials.Bind(material);
             if(mode!=PreviewView.Perspective) material.SetVector("_Flight",Vector4.zero);
             if(Printing)
             {
@@ -298,8 +297,11 @@ namespace Gellu
                 material.SetVectorArray("_Bones",rig.bones);
                 material.SetVectorArray("_Profiles",rig.profiles);
             }
+            // BindCourse can advance the index on this frame.
+            game.obstacleMaterials.Bind(material,gateIndex,game.seed==0 ? 1 : game.seed);
             if(flying || Printing)
-                game.tunnelLighting.Bind(material,course,gateIndex,Gate.Finish,game.seed==0 ? 1 : game.seed,lightTime);
+                game.tunnelLighting.Bind(material,course,gateIndex,Printing ? Gate.Finish : course[gateIndex].kind,
+                    game.seed==0 ? 1 : game.seed,lightTime,Progress,firstBend);
             dirty=false;
             material.SetFloat("_Preview",0);
             material.SetVector("_Player",player);
@@ -312,6 +314,8 @@ namespace Gellu
             material.SetMatrix("_StudioRotation",rotation);
             view=new Vector4(size*aspect,size,tilt,flying || Printing ? 1 : 0);
             material.SetVector("_View",view);
+            FinishLighting.Bind(material,game.finishLight,game.finishLightRadius,game.finishLightFill);
+            if(Printing) canvas.DrawPrintHeight(printTime,game.goopLayers.finalSplatSpread,game.EditRevision);
             if(!image || image.width!=width || image.height!=height)
             {
                 if(image) Object.DestroyImmediate(image);

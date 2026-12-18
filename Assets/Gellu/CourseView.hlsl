@@ -27,16 +27,16 @@ float3 classicField(float2 p,float aa)
     float scale=1/(1+.88*(1-t));
     float2 q=localPoint(p,_Hole);
     float d=field(q);
-    float2 moving=localPoint((p-_Rail.xy)/scale,_Hole);
+    float2 local=(p-_Rail.xy)/scale;
+    float2 moving=localPoint(local,_Hole);
     float wallD=field(moving);
     float nearD=abs(wallD);
     if(kind==1 && wallD>0) nearD=abs(wallD-min(3,round(wallD/_Rules.w))*_Rules.w);
     float3 bg=float3(.009,.012,.018);
     [branch] if(kind==4)
     {
-        float2 local=(p-_Rail.xy)/scale;
         FinishSurface hit=finishSurface(local,float2(0,0),aa/scale);
-        return porcelain(bg,p,local,2,2,aa/scale,1-t,hit,0);
+        return porcelain(bg,p,local,2,2,aa/scale,1-t,hit,0,0);
     }
     float3 white=float3(.84,.87,.87);
     float3 c=bg;
@@ -60,11 +60,7 @@ float3 classicField(float2 p,float aa)
         c=lerp(c,guide,1-smoothstep(.012,.012+aa,abs(d)));
     }
     if(kind==3 || kind<2)
-    {
-        float r=length(moving);
-        c=lerp(c,float3(.12,1,.63),1-smoothstep(.18-aa,.18+aa,r));
-        c+=float3(.12,.55,.38)*(1-smoothstep(0,aa*2,abs(r-.25-.045*sin(_Time.y*5))));
-    }
+        c=drawPickup(c,p,local,_Hole.xy,float2(1,0),kind,aa/scale,0,0);
     return c;
 }
 

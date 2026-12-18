@@ -19,6 +19,29 @@ float glint(float2 normal,float softness)
     return 1-smoothstep(-softness,softness,max(edge.x,edge.y));
 }
 
+float4 _TunnelBody, _TunnelRim;
+
+// The broad face picks up a little diffuse color. Steeper parts of the
+// skin reflect the surrounding cove, strongest on the side near a wall.
+// Use the moving surface normal in screen axes, independent of pose.
+float3 tunnelReflection(float3 c,float2 n,float rim)
+{
+    if(_Flight.x<=0 || _TunnelBody.w<=0) return c;
+    float facing=saturate(dot(n,n));
+    float side=smoothstep(.10,.94,facing);
+    float nearWall=saturate(.48+dot(n,_Player.xy*float2(.11,.19)));
+    float edge=saturate(.75*side+.66*rim);
+    float3 room=lerp(_TunnelBody.rgb,_TunnelRim.rgb,edge);
+    float wrap=.045+.095*saturate(.42-n.y)+edge*(.32+.25*nearWall);
+    float strength=_TunnelBody.w;
+    if(_Stage.w>0) strength*=1-smoothstep(0,.16,_PrintTime);
+    // Keep pigment in the reflection and reserve the sharp white glints
+    // for the key lights. A dark swatch contributes no light.
+    float peak=max(room.r,max(room.g,room.b));
+    float3 reflected=room*(.78+.22*c);
+    return c+min(strength*wrap,1.0)*(reflected-.77*peak*c);
+}
+
 float3 enamel(float3 dye,float2 n,float rim,float tint,float softness)
 {
     float light=saturate(.53+.53*n.y-.115*n.x+tint);
@@ -30,6 +53,7 @@ float3 enamel(float3 dye,float2 n,float rim,float tint,float softness)
     c=lerp(c,edge,rim*(.82+.17*n.y));
     float spread=length(float2(abs(n.x)-.6,n.y-.36));
     c+=.085*exp(-12*spread*spread);
+    c=tunnelReflection(c,n,rim);
     c=lerp(c,float3(1,1,.96),glint(n,softness)*.93);
     return c;
 }
@@ -82,7 +106,9 @@ float paintDistance(float4 data)
     return dist+_HasCuts*.027*smoothstep(.42,.70,data.a)*(1-smoothstep(.02,.55,data.r));
 }
 
-float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa,float3 tubeLight)
+// An opaque course and an isolated title performer share this exact surface.
+// The fourth channel carries coverage when drawing into a transparent target.
+float4 skinOver(float4 bg,float2 local,float4 torn,float tornColor,float aa,float3 tubeLight)
 {
     float time=_Liquid.x, strength=_Liquid.z, swell;
     float2 wave,stream,wind=_Wind.xy;
@@ -218,15 +244,20 @@ float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa,float3 t
         tint+=_Roll.z*.118*lerp(pigment,tornColor,strand)+pickup.w*(1-strand);
         float3 c=enamel(dye,normal,rim,tint,.029+aa*3.6);
         c=coatLight(c,lip,screenAxis(lip.xy,_Player));
-        if(_Stage.w>0) c=lerp(c,bg,smoothstep(.08,.74,squeeze));
+        if(_Stage.w>0) c=lerp(c,bg.rgb,smoothstep(.08,.74,squeeze));
         // Let a passing tube catch the curved wet edge without tinting
         // the whole figure or changing the cut silhouette.
         float grazing=.36*rim+.22*dot(normal,normal);
         c+=grazing*(tubeLight-.32*c*max(tubeLight.r,max(tubeLight.g,tubeLight.b)));
         c+=.014*(hash21(floor(local*315))-.5);
-        bg=lerp(bg,c,1-smoothstep(-aa,aa,dist));
+        bg=lerp(bg,float4(c,1),1-smoothstep(-aa,aa,dist));
     }
     return bg;
+}
+
+float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa,float3 tubeLight)
+{
+    return skinOver(float4(bg,1),local,torn,tornColor,aa,tubeLight).rgb;
 }
 
 float3 drawLiquid(float3 bg,float2 p,float aa,float3 tubeLight)

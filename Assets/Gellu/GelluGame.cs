@@ -11,6 +11,12 @@ namespace Gellu
         public FlightCamera flightCamera=new FlightCamera();
         public TunnelLighting tunnelLighting=new TunnelLighting();
         public ObstacleMaterials obstacleMaterials=new ObstacleMaterials();
+        [Tooltip("Point, Spot or Directional light for the raised GELLU wall and its paint. If empty, Play Mode creates a default point light.")]
+        public Light finishLight;
+        [Tooltip("Size of the source in wall units. Larger lights cast softer shadows when Soft Shadows is enabled.")]
+        [InspectorName("Emitter Radius"), Range(0,4)] public float finishLightRadius=1.65f;
+        [Tooltip("Indirect illumination in areas hidden from the finish light.")]
+        [InspectorName("Indirect Fill"), Range(0,1)] public float finishLightFill=.26f;
         [Range(0,1.5f)] public float bendStrength=1;
         [Tooltip("Zero selects a fresh course every run.")] public int seed;
         [Range(100,400)] public int startingGoop=100;
@@ -43,6 +49,10 @@ namespace Gellu
         Goop goop;
         Material field;
         GameObject surface;
+        Light generatedFinishLight;
+        TitleScreen title;
+        float titleTime;
+        bool joining;
         LiquidCanvas canvas;
         readonly BodyMotion bodyMotion=new BodyMotion();
         readonly FlightPath path=new FlightPath();
@@ -57,6 +67,7 @@ namespace Gellu
         GUIStyle label;
         Target Current => practice || run==null ? target : run[index];
         bool Done => phase==Phase.Print || phase==Phase.Empty;
+        bool ShowingTitle => !Previewing && (joining || (phase==Phase.Ready && !resuming));
         volatile bool shapeDirty;
         public bool Previewing { get; private set; }
         public bool CanPreviewPose => phase==Phase.Ready && !resuming;
@@ -68,11 +79,13 @@ namespace Gellu
             view.backgroundColor=Color.black;
             transform.SetPositionAndRotation(new Vector3(0,10,0),Quaternion.Euler(90,0,0));
             field=new Material(fieldShader);
+            if(!finishLight) finishLight=generatedFinishLight=FinishLighting.Create(gameObject.scene);
             surface=GameObject.CreatePrimitive(PrimitiveType.Quad);
             surface.name="Gellu • XZ";
             Destroy(surface.GetComponent<Collider>());
             surface.transform.rotation=Quaternion.Euler(90,0,0);
             surface.GetComponent<MeshRenderer>().sharedMaterial=field;
+            title=new TitleScreen(surface);
             canvas=new LiquidCanvas(field);
             goop=new Goop();
             ApplyShape();
@@ -186,6 +199,7 @@ namespace Gellu
 
         void Tick(float dt)
         {
+            if(ShowingTitle) titleTime+=dt;
             if(phase==Phase.Play) lightTime+=dt;
             if(phase==Phase.Ready || Done)
             {
@@ -193,6 +207,7 @@ namespace Gellu
                 input.Read(dt,false,false);
                 if(input.AnyClick && clock>.25f)
                 {
+                    joining=ShowingTitle;
                     if(Done || (!resuming && practice && input.StartCourse))
                     {
                         practice=false;
@@ -213,8 +228,9 @@ namespace Gellu
                 float previous=clock;
                 clock+=dt;
                 if(clock>=.25f) input.Read(dt,true,previous<.25f);
-                if(clock>=1.03f)
+                if(clock>=TitleSequence.Duration)
                 {
+                    joining=false;
                     phase=Phase.Play;
                     clock=0;
                     input.Clear();
@@ -305,10 +321,25 @@ namespace Gellu
             return new Vector4(pos.x,pos.y,axis.x,axis.y);
         }
 
-        float Progress => practice || phase!=Phase.Play ? 1 : Mathf.Clamp01(clock/Current.seconds);
+        float Progress => !practice && joining ? 0 :
+            practice || phase!=Phase.Play ? 1 : Mathf.Clamp01(clock/Current.seconds);
 
         void DrawField(float dt)
         {
+            if(title!=null)
+            {
+                if(ShowingTitle)
+                {
+                    title.Draw(this,rig,titleTime,joining ? clock : 0,view.aspect,goop.Coating,dt);
+                    if(!joining) return;
+                }
+                else if(Previewing) title.Hide();
+                else
+                {
+                    title.Release();
+                    title=null;
+                }
+            }
             if(phase==Phase.Print) goopLayers.BindPrint(field,clock);
             else canvas.Draw(goop,rig,internalFlow,dt,dirty);
             dirty=false;
@@ -316,22 +347,26 @@ namespace Gellu
             if(!Done && !resuming)
                 liquid.Step(dt,rig,goop,position,rotation,playing ? movement : default,
                     playing && dt>0 ? input.Spin/dt : 0,bounce,shedding,playing || Previewing);
-            liquid.Bind(field,baseInk,surfaceFlow,bounce,!Done);
-            obstacleMaterials.Bind(field);
+            // The tunnel opens behind the expanding pool before the two
+            // silhouettes align. Keep the live body out of that overlap.
+            liquid.Bind(field,baseInk,surfaceFlow,bounce,!Done && (!joining || clock>=.905f));
+            obstacleMaterials.Bind(field,index,runSeed);
             field.SetFloat("_Preview",Previewing ? 1 : 0);
             var gate=Current;
-            tunnelLighting.Bind(field,practice ? null : run,index,gate.kind,runSeed,lightTime);
+            tunnelLighting.Bind(field,practice ? null : run,index,gate.kind,runSeed,lightTime,Progress);
             field.SetVector("_Player",Frame(position,rotation));
             FlightPath.BindGate(field,goop.hole,gate,Progress,bendStrength);
             // Track motion in both modes so a mid-turn switch stays in phase.
             if(playing) path.Step(dt,position,movement,gate.bend*bendStrength);
             if(Perspective)
                 path.Bind(field,flightCamera,FlightCamera.HalfHeight(view.aspect),
-                    practice || !playing ? null : run,index,Progress,bendStrength);
+                    practice || (!playing && !joining) ? null : run,index,Progress,bendStrength);
             else field.SetVector("_Flight",Vector4.zero);
             field.SetVector("_Mark",mark);
             field.SetVector("_FX",new Vector4(goop.Fragments.Active?1:0,lastPaint,goop.Score,goop.Fit));
             field.SetVector("_Stage",new Vector4(Progress,goop.Coating,paintOnGate ? 1 : 0,phase==Phase.Print?1:0));
+            FinishLighting.Bind(field,finishLight,finishLightRadius,finishLightFill);
+            if(phase==Phase.Print) canvas.DrawPrintHeight(clock,goopLayers.finalSplatSpread,EditRevision);
         }
 
         void OnGUI()
@@ -340,6 +375,11 @@ namespace Gellu
             if(Event.current.type!=EventType.Repaint || goop==null) return;
             float w=Screen.width, h=Screen.height;
             float s=Mathf.Min(w/1280,h/720);
+            if(ShowingTitle && title!=null)
+            {
+                title.Prompts(input,practice,joining,s);
+                return;
+            }
             label??=new GUIStyle(GUI.skin.label){fontStyle=FontStyle.Bold,clipping=TextClipping.Clip};
             void Text(float x,float y,float width,string str,int size,TextAnchor align,Color color)
             {
@@ -366,11 +406,7 @@ namespace Gellu
             Text(0,0,w,Done ? "RESULT" : goal,17,TextAnchor.MiddleCenter,mint);
             string amount=goop.Score>0 && goop.Score<.05f && phase!=Phase.Empty ? "< 0.1" : goop.Score.ToString("000.0");
             Text(0,0,w-20*s,$"GOOP   {amount}",19,TextAnchor.MiddleRight,Color.white);
-            string start=resuming ? "CLICK EITHER BUTTON TO RECALIBRATE AND RESUME" :
-                !practice ? "CLICK EITHER BUTTON TO START THE COURSE" :
-                input.swapButtons ? "BLUE (RIGHT)   FIT TEST     /     RED (LEFT)   START COURSE     /     THEN HOLD STILL" :
-                "BLUE (LEFT)   FIT TEST     /     RED (RIGHT)   START COURSE     /     THEN HOLD STILL";
-            string help=phase==Phase.Ready ? start :
+            string help=phase==Phase.Ready ? "CLICK EITHER BUTTON TO RECALIBRATE AND RESUME" :
                 phase==Phase.Calibrating ? "HOLD STILL    /    CALIBRATING" :
                 Done ? "CLICK EITHER BUTTON TO PLAY AGAIN" :
                 input.Saturated ? "NEUTRAL NEAR LIMIT    /    LOWER THE BOX AND HOLD BOTH TO RECALIBRATE" :
@@ -404,6 +440,7 @@ namespace Gellu
                 input.Clear();
                 if(!Done)
                 {
+                    joining=false;
                     resuming=true;
                     phase=Phase.Ready;
                     bodyMotion.Reset();
@@ -423,6 +460,8 @@ namespace Gellu
         void OnDisable()=>Release();
         void OnDestroy()
         {
+            if(generatedFinishLight) Destroy(generatedFinishLight.gameObject);
+            title?.Release();
             Destroy(surface);
             Destroy(field);
             canvas?.Dispose();

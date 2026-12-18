@@ -61,6 +61,14 @@ namespace Gellu
             untilDrop=Range(.35f,.78f);
         }
 
+        // Start a cast of otherwise identical bodies at different points in
+        // their idle currents, without simulating seconds of shed droplets.
+        internal void OffsetIdle(float seconds)
+        {
+            clock=seconds;
+            circulation.OffsetIdle(seconds);
+        }
+
         public void ChangePose(Pose next=Pose.Spread)
         {
             speed=5;
@@ -326,6 +334,17 @@ namespace Gellu
                 // Start depth at zero even on a bud lifted off the front skin.
                 var free=drop.origin+drop.drift*drop.age;
                 dropFlight[i]=new Vector4(free.x,free.y,radius/scale,drop.age*(1.6f+6.8f*t));
+            }
+        }
+
+        // Step rebuilds these radii from the simulation every frame. Shrink
+        // the remaining droplets before their title bodies leave the frame.
+        internal void RetractDrops(float scale)
+        {
+            for(int i=0;i<DropCount;i++)
+            {
+                spray[i].z*=scale;
+                dropFlight[i].z*=scale;
             }
         }
 

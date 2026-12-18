@@ -177,6 +177,40 @@ namespace Gellu
             }
         }
 
+        // The title shares its uncut scratch body across five projections.
+        // Cache only the material samples, never lit pixels or fluid motion.
+        internal sealed class Projection
+        {
+            readonly Vector4[] bones=new Vector4[Silhouette.Count];
+            readonly Color32[] atlas=new Color32[Size*Size];
+            const float Tolerance=.35f*Span/Size;
+
+            internal void Raster(Goop paint,Silhouette rig,Texture2D texture,bool dirty)
+            {
+                for(int i=0;!dirty && i<bones.Length;i++)
+                    dirty=(bones[i]-rig.bones[i]).sqrMagnitude>Tolerance*Tolerance;
+                if(!dirty)
+                {
+                    // Skin() needs this actor's coverage and shedding needs its
+                    // current bone transforms, even on a sub-texel move.
+                    paint.Bind(rig);
+                    Array.Copy(atlas,paint.pixels,atlas.Length);
+                    texture.SetPixels32(atlas);
+                    texture.Apply(false);
+                    return;
+                }
+                for(int i=0;i<bones.Length;i++)
+                {
+                    // Keep stretched reaches from thinning between samples.
+                    float density=Mathf.Max(1,Area(paint.hole.profiles[i])/paint.referenceArea[i]);
+                    paint.density[i]=density*Mathf.Max(1,1+rig.stretch[i]);
+                }
+                paint.Raster(rig,texture);
+                Array.Copy(rig.bones,bones,bones.Length);
+                Array.Copy(paint.pixels,atlas,atlas.Length);
+            }
+        }
+
         public void Reset(float startingGoop=100)
         {
             nextGrowth=growthAmount=Lost=0;

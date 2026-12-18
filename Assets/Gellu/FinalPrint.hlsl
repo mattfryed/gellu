@@ -159,76 +159,20 @@ void drapeFilm(float2 p,float2 ray,inout FinishSurface surface)
     surface.position=p-ray*surface.height;
     surface.slope=slope*(1-smoothstep(0,bend,abs(sd-.012)));
     surface.foot=smoothstep(0,bend,sd)*(1-smoothstep(bend,bend+.10,sd));
-    surface.shadow*=1-rise;
 }
 
-// Derive the wet surface from the moving contours. Only the outside edge
-// has a full meniscus. Two touching colors share one continuous reflection.
-float3 lightPrint(float3 wall,float2 q,float aa,float3 sheets[8],float time,FinishSurface surface)
-{
-    float2 normal=0;
-    float2 slope=0;
-    float3 pigment=0;
-    float coverage=0, thickness=0, outside=10;
-    [unroll] for(int j=7;j>=0;j--)
-    {
-        float d=sheets[j].z;
-        float2 n=screenAxis(sheets[j].xy,_Player);
-        float edge=clamp(.56*fwidth(d),aa,2.35*aa);
-        float cover=1-smoothstep(-edge,edge,d);
-        pigment=lerp(pigment,ink(j),cover/max(.0001,cover+coverage*(1-cover)));
-        float depth=saturate(-d/(j==0 ? .36 : .178));
-        float shoulder=(1-depth)*(1-depth)*(1-smoothstep(-.018,.026,d));
-        slope+=n*shoulder*(j==0 ? .85 : .40);
-        thickness+=depth*(2-depth);
-        coverage=max(coverage,cover);
-        if(d<outside) { normal=n; outside=d; }
-    }
-    float shadow=(1-smoothstep(0,.045,outside))*(.17-.085*normal.y);
-    wall*=1-shadow;
-    if(coverage<=0) return wall;
-
-    float depth=max(0,-outside);
-    float lip=exp(-depth*14);
-    float crest=exp(-abs(depth-.089)*24);
-    float flow=1.95*(1-exp(-time*2.1));
-    float2 wave=sin(q.yx*float2(7.1,7.5)+flow+1.3*sin(q*5-flow));
-    float3 relief=rollingPaint(q+.043*wave);
-    // Impact depresses the middle. Its leading ridge runs out across
-    // the paint and flattens, leaving a rolled edge and a low wet center.
-    float radius=length(q);
-    float age=max(0,printAge(0)-.055);
-    float u=saturate(age/.36);
-    float front=radius-(.035+1.41*u*(2-u));
-    float ridge=front*8*exp(-front*front*18)*(1-smoothstep(.11,.46,age));
-    float ripple=sin(radius*13-22*age)*exp(-age*3.8);
-    float2 swell=relief.xy*.38+.125*wave+q/max(.12,radius)*(.80*ridge+.15*ripple);
-    slope+=normal*(.85*lip-.19*crest);
-    slope+=screenAxis(swell,_Player)*saturate(.26+thickness);
-    // The liquid softens the transition across a glazed corner. On a
-    // visible return the film turns with the underlying ceramic normal.
-    float load=saturate(thickness*.45);
-    slope=slope*(1-.29*length(surface.slope))+surface.slope*(.84-.19*load);
-    slope*=rsqrt(max(1,dot(slope,slope)));
-    float rim=saturate(.59*lip*lip+.14*dot(slope,slope));
-    float pigmentFlow=.54*wave.x+.36*wave.y+.32*(relief.z-.4);
-    float3 dye=flownDye(pigment,pigmentFlow,saturate(.22+.52*thickness));
-    float3 gel=enamel(dye,slope,rim,.09*pigmentFlow+.06*ripple,.062+aa*3);
-    float light=1-.54*surface.shadow-.10*surface.foot;
-    gel*=light*(1+.064*surface.height/letterHeight);
-    return lerp(wall,gel,coverage);
-}
-
-float3 finalPrint(float2 p,float aa,out float2 bodyPoint)
+// Evaluate the same contours for the visible color and for the lamp.
+// Only the camera projection shifts the footprint around a raised lip.
+void printSheets(float2 p,float2 ray,float aa,out float2 bodyPoint,
+                 out FinishSurface surface,out float2 q,out float3 sheets[8])
 {
     float time=_PrintTime;
     float2 impact=_Player.xy+screenAxis(_PrintCore.xy,_Player);
     float2 center=lerp(impact,_PrintFrame.xy,smoothstep(0,.15,time));
-    FinishSurface surface=finishSurface(p,p*_Flight.x,aa);
-    float3 wall=porcelain(float3(.004,.005,.009),p,p,2,2,aa,0,surface,0);
+    surface=(FinishSurface)0;
     float u=saturate(time/.164);
     float scale=lerp(1,_PrintCore.z,u*(2-u));
-    float2 q=localPoint(p,float4(center,_Player.zw))/scale;
+    q=localPoint(p,float4(center,_Player.zw))/scale;
     float lag=contactDelay(q);
     q*=1+.093*sin(19*time)*lag*13*(1-smoothstep(.06,.205,time));
     bodyPoint=impact+screenAxis(q,_Player);
@@ -236,7 +180,7 @@ float3 finalPrint(float2 p,float aa,out float2 bodyPoint)
     // Project the flattening body onto the actual receiver. A sheet
     // spending part of its reach wrapping a return arrives later and
     // gathers at the foot. Preserve the raised body until local contact.
-    drapeFilm(p,p*_Flight.x,surface);
+    drapeFilm(p,ray,surface);
     float rise=surface.height/letterHeight;
     float origin=1-smoothstep(-.14,.14,typeDistance(center));
     float crossing=abs(rise-origin);
@@ -265,7 +209,6 @@ float3 finalPrint(float2 p,float aa,out float2 bodyPoint)
 
     // Expand the pooled body once per coating. Only this pool is inherited.
     // A torn streamer never turns into a stack of concentric outlines.
-    float3 sheets[8];
     [unroll] for(int i=0;i<8;i++) sheets[i]=float3(0,0,10);
     float coats=_PrintCore.w;
     float2 radial=pool/max(.32,length(pool));
@@ -339,6 +282,103 @@ float3 finalPrint(float2 p,float aa,out float2 bodyPoint)
         film.z*=scale;
         sheets[layer]=film;
     }
-    float3 color=lightPrint(wall,q,aa,sheets,time,surface);
-    return lerp(color,wall,smoothstep(-aa,aa,border));
+}
+
+// Round the edge of each deposited coat and keep the central body
+// thicker than the overlying thin skins. All heights are in wall units.
+float filmDepth(float3 sheets[8])
+{
+    float h=0, outside=10;
+    [unroll] for(int i=0;i<8;i++)
+    {
+        float t=saturate(-sheets[i].z/(i==0 ? .26 : .13));
+        h+=(i==0 ? .14 : .058)*sqrt(t*(2-t));
+        outside=min(outside,sheets[i].z);
+    }
+    // A rounded meniscus is shared by the whole outer footprint.
+    float lip=saturate(-outside/.056);
+    return h+.065*sqrt(lip*(2-lip));
+}
+
+float2 printHeight(float2 p)
+{
+    float2 bodyPoint,q;
+    FinishSurface surface;
+    float3 sheets[8];
+    printSheets(p,0,.008,bodyPoint,surface,q,sheets);
+    float outside=10;
+    [unroll] for(int i=0;i<8;i++) outside=min(outside,sheets[i].z);
+    outside=max(outside,porcelainBorder(p));
+    return float2(surface.height+filmDepth(sheets),outside);
+}
+
+// Derive the wet surface from the moving contours. Only the outside edge
+// has a full meniscus. Two touching colors share one continuous reflection.
+float3 lightPrint(float3 wall,float2 q,float aa,float3 sheets[8],float time,FinishSurface surface)
+{
+    float2 normal=0;
+    float2 slope=0;
+    float3 pigment=0;
+    float coverage=0, thickness=0, outside=10;
+    [unroll] for(int j=7;j>=0;j--)
+    {
+        float d=sheets[j].z;
+        float2 n=screenAxis(sheets[j].xy,_Player);
+        float edge=clamp(.56*fwidth(d),aa,2.35*aa);
+        float cover=1-smoothstep(-edge,edge,d);
+        pigment=lerp(pigment,ink(j),cover/max(.0001,cover+coverage*(1-cover)));
+        float depth=saturate(-d/(j==0 ? .36 : .178));
+        float shoulder=(1-depth)*(1-depth)*(1-smoothstep(-.018,.026,d));
+        slope+=n*shoulder*(j==0 ? .85 : .40);
+        thickness+=depth*(2-depth);
+        coverage=max(coverage,cover);
+        if(d<outside) { normal=n; outside=d; }
+    }
+    if(coverage<=0) return wall;
+
+    float depth=max(0,-outside);
+    float lip=exp(-depth*14);
+    float crest=exp(-abs(depth-.089)*24);
+    float flow=1.95*(1-exp(-time*2.1));
+    float2 wave=sin(q.yx*float2(7.1,7.5)+flow+1.3*sin(q*5-flow));
+    float3 relief=rollingPaint(q+.043*wave);
+    // Impact depresses the middle. Its leading ridge runs out across
+    // the paint and flattens, leaving a rolled edge and a low wet center.
+    float radius=length(q);
+    float age=max(0,printAge(0)-.055);
+    float u=saturate(age/.36);
+    float front=radius-(.035+1.41*u*(2-u));
+    float ridge=front*8*exp(-front*front*18)*(1-smoothstep(.11,.46,age));
+    float ripple=sin(radius*13-22*age)*exp(-age*3.8);
+    float2 swell=relief.xy*.38+.125*wave+q/max(.12,radius)*(.80*ridge+.15*ripple);
+    slope+=normal*(.85*lip-.19*crest);
+    slope+=screenAxis(swell,_Player)*saturate(.26+thickness);
+    // The liquid softens the transition across a glazed corner. On a
+    // visible return the film turns with the underlying ceramic normal.
+    float load=saturate(thickness*.45);
+    slope=slope*(1-.29*length(surface.slope))+surface.slope*(.84-.19*load);
+    float3 n=normalize(float3(slope,1));
+    float rim=saturate(.59*lip*lip+.14*dot(n.xy,n.xy));
+    float pigmentFlow=.54*wave.x+.36*wave.y+.32*(relief.z-.4);
+    float3 dye=flownDye(pigment,pigmentFlow,saturate(.22+.52*thickness));
+    float height=surface.height+filmDepth(sheets);
+    float3 receiver=float3(surface.position,height);
+    float3 gel=finishShade(dye*(1+.10*pigmentFlow+.06*ripple),receiver,n,1,1,surface.foot,aa);
+    // A thin edge transmits some of the tunnel's indirect light.
+    float3 sky=float3(.74,.85,1)*(.63+.37*n.y);
+    gel+=_KeyShadow.z*(rim*(.48*dye+.30*sky)+.88*glint(n.xy,.082+aa*2)*sky);
+    return lerp(wall,gel,coverage);
+}
+
+float3 finalPrint(float2 p,float aa,out float2 bodyPoint)
+{
+    float2 ray=p*_Flight.x;
+    FinishSurface relief=finishSurface(p,ray,aa);
+    float3 wall=porcelain(float3(.004,.005,.009),p,p,2,2,aa,0,relief,0,nearWall(p));
+    float2 q;
+    FinishSurface surface;
+    float3 sheets[8];
+    printSheets(p,ray,aa,bodyPoint,surface,q,sheets);
+    float3 color=lightPrint(wall,q,aa,sheets,_PrintTime,surface);
+    return lerp(color,wall,smoothstep(-aa,aa,porcelainBorder(p)));
 }

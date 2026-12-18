@@ -8,8 +8,11 @@ namespace Gellu
         const int Ahead=3;
         static readonly int ExitFrame=Shader.PropertyToID("_ExitFrame");
         static readonly int TunnelEnd=Shader.PropertyToID("_TunnelEnd");
+        static readonly int TunnelRange=Shader.PropertyToID("_TunnelRange");
         readonly FlightMotion motion=new FlightMotion();
-        readonly Vector4[] frames=new Vector4[Ahead+1];
+        // A bend can hide the far wall behind three pickups and three
+        // echoes. Keep those cross-sections even outside the gate list.
+        readonly Vector4[] frames=new Vector4[6];
         readonly Vector4[] holes=new Vector4[Ahead+1], rules=new Vector4[Ahead+1];
         readonly Vector4[] poses=new Vector4[Silhouette.Count*3];
         readonly Silhouette sample=new Silhouette();
@@ -103,24 +106,26 @@ namespace Gellu
             float remaining=1-progress;
             float distance=lens.Distance(height);
             float travel=Mathf.Clamp01(progress*lens.GateSpacing/distance);
-            for(int i=0;i<frames.Length;i++)
-            {
-                float depth=remaining+i;
-                var curve=Curve(course,index,remaining,depth)*bendStrength;
-                frames[i]=Project(lens,height,depth,curve,motion.Offset,motion.Bank);
-            }
             // Keep the light at the next wall in view even on long runs of
             // pickups. When its geometry enters the list it uses this exact
             // projection. Practice has an open, softly lit vanishing point.
-            float end=2.4f;
+            float end=course==null ? 2.4f : remaining+Ahead+1;
             if(course!=null)
-                for(int j=index+frames.Length;j<course.Length;j++)
+                for(int j=index+Ahead+1;j<course.Length;j++)
                     if(course[j].kind==Gate.Solid || course[j].kind==Gate.Finish)
                     {
                         end=remaining+j-index;
                         break;
                     }
+            for(int i=0;i<frames.Length;i++)
+            {
+                float depth=remaining+i;
+                if(i>Ahead && depth>=end) break;
+                var curve=Curve(course,index,remaining,depth)*bendStrength;
+                frames[i]=Project(lens,height,depth,curve,motion.Offset,motion.Bank);
+            }
             var endBend=Curve(course,index,remaining,end)*bendStrength;
+            field.SetVector(TunnelRange,new Vector4(lens.GateSpacing,end,0,0));
             field.SetVector(TunnelEnd,Project(lens,height,end,endBend,motion.Offset,motion.Bank));
             // The final portal slot is the preceding obstacle. Its visibility
             // ends before the nearer of the eye and the next crossing.

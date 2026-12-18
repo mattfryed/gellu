@@ -22,7 +22,7 @@ struct FinishSurface
     float height;
     float2 slope;     // XY of the surface normal
     float coverage;
-    float shadow;
+    float finish;
     float foot;       // contact with the base of the extrusion
 };
 
@@ -31,6 +31,7 @@ struct FinishSurface
 FinishSurface finishSurface(float2 local,float2 ray,float pixel)
 {
     FinishSurface hit=(FinishSurface)0;
+    hit.finish=1;
     hit.position=local;
     float2 front=local-letterHeight*ray;
     [branch] if(any(min(abs(local),abs(front))>float2(6,1.57))) return hit;
@@ -40,19 +41,7 @@ FinishSurface finishSurface(float2 local,float2 ray,float pixel)
     float d=typeDistance(start);
     float backing=typeDistance(local);
 
-    // Soft occlusion on the porcelain beneath the letters. The distance
-    // to the casting edge is sampled at increasing heights over the slab.
-    float cast=0;
-    [unroll] for(int tap=1;tap<=5;tap++)
-    {
-        float h=tap*.2;
-        float penumbra=.048+.092*h+pixel;
-        float dist=typeDistance(local+float2(-.185,.265)*h);
-        cast+=(tap==5 ? .56 : .11)*(1-smoothstep(-penumbra,penumbra,dist));
-    }
-    float contact=1-smoothstep(0,.136,max(0,backing));
-    hit.shadow=.30*cast+.22*contact;
-    hit.foot=contact;
+    hit.foot=1-smoothstep(0,.136,max(0,backing));
 
     // Sweep back from the shoulder to find the first visible return.
     // Sampling the interval also catches strokes between two clear ends.
@@ -101,3 +90,6 @@ FinishSurface finishSurface(float2 local,float2 ray,float pixel)
     hit.foot=lerp(hit.foot,1-smoothstep(0,.14,z),cover);
     return hit;
 }
+
+
+#include "FinishLighting.hlsl"

@@ -3,6 +3,7 @@ Shader "Hidden/Gellu/Studio"
     Properties
     {
         [HideInInspector] _MainTex ("Cell atlas", 2D) = "black" {}
+        [HideInInspector] _FilmHeight ("Wet relief in wall space", 2D) = "black" {}
         [HideInInspector] _PrintDistance ("Impact distance", 2D) = "white" {}
         [HideInInspector] _GelluType ("Finish lettering distance", 2D) = "white" {}
         [HideInInspector] _PressureMap ("Local paint pressure", 2D) = "black" {}
@@ -43,5 +44,6 @@ Shader "Hidden/Gellu/Studio"
             ENDHLSL
         }
         UsePass "Gellu/Field/DENSITY"
+        UsePass "Gellu/Field/PRINTHEIGHT"
     }
 }

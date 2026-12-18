@@ -1,6 +1,7 @@
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 
 namespace Gellu
 {
@@ -61,6 +62,7 @@ namespace Gellu
                     EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(game.tunnelLighting)),true);
                 using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                     EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(game.obstacleMaterials)),true);
+                DrawFinishLight(game);
                 using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                 {
                     shapes.Draw(serializedObject,game);
@@ -83,6 +85,8 @@ namespace Gellu
                 {
                     if(field.name==nameof(game.flightCamera) || field.name==nameof(game.obstacleMaterials) ||
                        field.name==nameof(game.tunnelLighting) ||
+                       field.name==nameof(game.finishLight) || field.name==nameof(game.finishLightRadius) ||
+                       field.name==nameof(game.finishLightFill) ||
                        field.name==nameof(game.bodyShape) || field.name==nameof(game.internalFlow) ||
                        field.name==nameof(game.goopLayers) ||
                        field.name==nameof(game.flexAmount) || field.name==nameof(game.movementResponse) ||
@@ -92,6 +96,63 @@ namespace Gellu
                 }
             }
             serializedObject.ApplyModifiedProperties();
+        }
+
+        void DrawFinishLight(GelluGame game)
+        {
+            using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField("Finish lighting",EditorStyles.boldLabel);
+                var source=serializedObject.FindProperty(nameof(game.finishLight));
+                EditorGUILayout.PropertyField(source);
+                EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(game.finishLightRadius)));
+                EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(game.finishLightFill)));
+                if(serializedObject.isEditingMultipleObjects) return;
+                var light=source.objectReferenceValue as Light;
+                if(light)
+                {
+                    if(!FinishLighting.Supported(light.type))
+                        EditorGUILayout.HelpBox("Use a Point, Spot or Directional light.",MessageType.Warning);
+                    return;
+                }
+                var scene=game.gameObject.scene;
+                if(!EditorApplication.isPlayingOrWillChangePlaymode && scene.IsValid() &&
+                   scene.isLoaded && !EditorSceneManager.IsPreviewScene(scene) &&
+                   GUILayout.Button("Create Finish Light"))
+                {
+                    serializedObject.ApplyModifiedProperties();
+                    CreateFinishLight(game);
+                    serializedObject.Update();
+                }
+            }
+        }
+
+        public static Light CreateFinishLight(GelluGame game)
+        {
+            if(game.finishLight) return game.finishLight;
+            const string command="Create Finish Light";
+            Undo.IncrementCurrentGroup();
+            int group=Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName(command);
+            var light=FinishLighting.Create(game.gameObject.scene);
+            SetFinishResolution(light);
+            Undo.RegisterCreatedObjectUndo(light.gameObject,command);
+            Undo.RecordObject(game,command);
+            game.finishLight=light;
+            if(PrefabUtility.IsPartOfPrefabInstance(game))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(game);
+            Undo.CollapseUndoOperations(group);
+            return light;
+        }
+
+        internal static void SetFinishResolution(Light light)
+        {
+            // URP only exposes the property setter in Play Mode.
+            using var data=new SerializedObject(light.GetUniversalAdditionalLightData());
+            var tier=data.FindProperty("m_AdditionalLightsShadowResolutionTier");
+            if(tier==null) return;
+            tier.intValue=UniversalAdditionalLightData.AdditionalLightsShadowResolutionTierLow;
+            data.ApplyModifiedPropertiesWithoutUndo();
         }
 
         void DrawPreview(GelluGame game)

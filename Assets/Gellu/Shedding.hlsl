@@ -83,7 +83,7 @@ float flightScale(float travel)
     return rcp(1-z*rsqrt(1+4*z*z));
 }
 
-float3 drawDrops(float3 bg,float2 p,float aa,float3x3 rotation)
+float4 dropsOver(float4 bg,float2 p,float aa,float3x3 rotation)
 {
     [loop] for(int i=0;i<6;i++)
     {
@@ -112,8 +112,13 @@ float3 drawDrops(float3 bg,float2 p,float aa,float3x3 rotation)
             float3 color=enamel(baseColor,n,saturate(dot(n,n)),_Roll.z*.118*pigment,.093);
             // The spring and radius control disappearance. Only the
             // subpixel silhouette receives fractional pixel coverage.
-            bg=lerp(bg,color,saturate(sphere.z/aa)*(1-smoothstep(-aa,aa,edge)));
+            bg=lerp(bg,float4(color,1),saturate(sphere.z/aa)*(1-smoothstep(-aa,aa,edge)));
         }
     }
     return bg;
+}
+
+float3 drawDrops(float3 bg,float2 p,float aa,float3x3 rotation)
+{
+    return dropsOver(float4(bg,1),p,aa,rotation).rgb;
 }

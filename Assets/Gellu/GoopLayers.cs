@@ -21,10 +21,26 @@ namespace Gellu
         [Range(0,2)] public float cutCurl=1;
         [Tooltip("Height of the incoming bead and strength of its pressure wave.")]
         [Range(0,2)] public float pickupResponse=1;
+        [Tooltip("How far each extra coat spreads beyond the previous color on the final wall. 1 keeps the original spacing. Preview with Test Splat and +100 Goop.")]
+        [Range(.25f,2)] public float finalSplatSpread=1;
         [ColorUsage(false)] public Color firstInk=new Color(.998f,.898f,.108f);
         [ColorUsage(false)] public Color secondInk=new Color(.14f,.94f,.839f);
         [ColorUsage(false)] public Color thirdInk=new Color(.41f,.59f,1);
         [ColorUsage(false)] public Color fourthInk=new Color(.987f,.248f,.742f);
+
+        static class PrintId
+        {
+            public static readonly int Time=Shader.PropertyToID("_PrintTime"),
+                Spread=Shader.PropertyToID("_PrintSpread");
+        }
+
+        // The body atlas freezes at impact. Keep the finish controls live
+        // in both views even when the print clock is paused.
+        public void BindPrint(Material field,float time)
+        {
+            field.SetFloat(PrintId.Time,time);
+            field.SetFloat(PrintId.Spread,finalSplatSpread);
+        }
 
         internal void Bind(Material field,float speed)
         {

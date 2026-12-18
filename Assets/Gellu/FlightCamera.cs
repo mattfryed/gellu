@@ -12,9 +12,9 @@ namespace Gellu
         [InspectorName("Plane Spacing")]
         [Tooltip("Distance between successive openings. Higher values make distant gates smaller.")]
         [Range(.4f,2)] public float tunnelDepth=1;
-        [Tooltip("Maximum tilt of the approaching planes during turns and sideways movement.")]
+        [Tooltip("Maximum tilt of the planes during turns and sideways movement.")]
         [Range(0,8)] public float bankDegrees=3;
-        [Tooltip("How much the approaching planes shift as the camera follows Gellu.")]
+        [Tooltip("How much the planes shift as the camera follows Gellu.")]
         [Range(0,1.5f)] public float parallax=.65f;
         [Tooltip("How far detached paint travels towards the camera.")]
         [Range(0,2)] public float dropletDepth=1;
@@ -25,12 +25,14 @@ namespace Gellu
         float Fov => Mathf.Clamp(fieldOfView,25,70);
         public float Distance(float halfHeight) => halfHeight/Mathf.Tan(.5f*Fov*Mathf.Deg2Rad);
 
-        // Depth is measured in gate intervals. At contact the scale is
-        // exactly one for every lens and aspect ratio.
+        internal float GateSpacing => 13*tunnelDepth;
+
+        // Depth is measured in signed gate intervals. Cull planes before
+        // they reach the eye. At contact the scale is one for every lens.
         public float Scale(float halfHeight,float depth)
         {
             float d=Distance(halfHeight);
-            return d/(d+13*tunnelDepth*depth);
+            return d/(d+GateSpacing*depth);
         }
 
         public void Apply(Camera camera,Transform surface,float halfHeight,bool hybrid)

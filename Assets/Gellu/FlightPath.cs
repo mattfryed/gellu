@@ -2,10 +2,12 @@ using UnityEngine;
 
 namespace Gellu
 {
-    // Project the current gate and the next three onto the fit-test plane.
+    // Project the departing gate, current gate and next three onto the fit-test plane.
     public sealed class FlightPath
     {
         const int Ahead=3;
+        static readonly int ExitFrame=Shader.PropertyToID("_ExitFrame");
+        static readonly int TunnelEnd=Shader.PropertyToID("_TunnelEnd");
         readonly FlightMotion motion=new FlightMotion();
         readonly Vector4[] frames=new Vector4[Ahead+1];
         readonly Vector4[] holes=new Vector4[Ahead+1], rules=new Vector4[Ahead+1];
@@ -43,7 +45,10 @@ namespace Gellu
         // continuously, including where a straight joins a curved run.
         public static Vector2 Curve(Target[] course,int index,float remaining,float depth)
         {
-            if(course==null || depth<=0) return Vector2.zero;
+            if(course==null) return Vector2.zero;
+            // The plane we just passed lies behind the tangent point on
+            // the same bend as the next one, at depth -progress.
+            if(depth<0) return course[index].bend*(depth*depth);
             Vector2 shift=default;
             for(int i=index;i<course.Length && depth>0;i++)
             {
@@ -66,28 +71,65 @@ namespace Gellu
             // Limit the angle of long curves to keep the vanishing point in view.
             Vector2 angle=new Vector2(curve.x*.23f,curve.y*.38f)/depth;
             var center=curve*(scale/Mathf.Sqrt(1+angle.sqrMagnitude))-follow*(parallax*lens.parallax);
-            var axis=Silhouette.Rotate(Vector2.right,-bank*lens.bankDegrees*parallax)/scale;
+            // Preserve the bank rate at contact without letting the projected
+            // magnification spin a foreground plane as it nears the eye.
+            float tilt=depth<0 ? parallax/scale : parallax;
+            var axis=Silhouette.Rotate(Vector2.right,-bank*lens.bankDegrees*tilt)/scale;
             return new Vector4(center.x,center.y,axis.x,axis.y);
         }
 
         public void Step(float dt,Vector2 position,Vector2 movement,Vector2 bend)
             => motion.Step(dt,position,movement,bend);
 
+        // Only the opening stretches. Its plane stays on the track. Compress
+        // the motion if a short interval or a close lens would cut it off.
+        static float WallExpansion(float elapsed,float progress,float travel)
+        {
+            float t=Mathf.Clamp01(Mathf.Max(elapsed/.90f,Mathf.Max(progress,travel)/.82f));
+            // One spring excursion, starting at rest and settling at the
+            // slightly stretched radius before the accelerating release.
+            float spring=Mathf.Clamp01(t/.20f);
+            float phase=2*Mathf.PI*spring;
+            float response=Mathf.Cos(phase)+(1.4f/(2*Mathf.PI))*Mathf.Sin(phase);
+            float stretch=.15f*(1-response*Mathf.Exp(-1.4f*spring));
+            float release=Mathf.Max(0,(t-.20f)/.80f);
+            // The gate distance field is capped at ten wall units.
+            return stretch+10*release*release*(.52f+.48f*release);
+        }
+
         public void Bind(Material field,FlightCamera lens,float height,Target[] course,
-                         int index,float progress,float bendStrength)
+                         int index,float progress,float bendStrength,int startIndex=0)
         {
             float remaining=1-progress;
             float distance=lens.Distance(height);
+            float travel=Mathf.Clamp01(progress*lens.GateSpacing/distance);
             for(int i=0;i<frames.Length;i++)
             {
                 float depth=remaining+i;
                 var curve=Curve(course,index,remaining,depth)*bendStrength;
                 frames[i]=Project(lens,height,depth,curve,motion.Offset,motion.Bank);
             }
+            // Keep the light at the next wall in view even on long runs of
+            // pickups. When its geometry enters the list it uses this exact
+            // projection. Practice has an open, softly lit vanishing point.
+            float end=2.4f;
+            if(course!=null)
+                for(int j=index+frames.Length;j<course.Length;j++)
+                    if(course[j].kind==Gate.Solid || course[j].kind==Gate.Finish)
+                    {
+                        end=remaining+j-index;
+                        break;
+                    }
+            var endBend=Curve(course,index,remaining,end)*bendStrength;
+            field.SetVector(TunnelEnd,Project(lens,height,end,endBend,motion.Offset,motion.Bank));
+            // The final portal slot is the preceding obstacle. Its visibility
+            // ends before the nearer of the eye and the next crossing.
+            int previous=index>startIndex && travel<.96f && progress<.96f ? index-1 : -1;
+            var exitFrame=new Vector4(0,0,1,0);
             for(int i=0;i<holes.Length;i++)
             {
-                int j=i==Ahead ? index-1 : index+1+i;
-                if(course==null || j<0 || j>=course.Length)
+                int j=i==Ahead ? previous : index+1+i;
+                if(course==null || j<0 || j>=course.Length || (i==Ahead && course[j].kind>=Gate.Pickup))
                 {
                     rules[i]=new Vector4(-1,0,0,0);
                     continue;
@@ -96,10 +138,17 @@ namespace Gellu
                 var axis=Silhouette.Rotate(Vector2.right,gate.angle);
                 holes[i]=new Vector4(gate.center.x,gate.center.y,axis.x,axis.y);
                 rules[i]=new Vector4((int)gate.kind,(int)gate.pose,gate.clearance,0);
+                if(i==Ahead)
+                {
+                    if(gate.kind==Gate.Solid)
+                        rules[i].w=WallExpansion(progress*course[index].seconds,progress,travel);
+                    var curve=Curve(course,index,remaining,-progress)*bendStrength;
+                    exitFrame=Project(lens,height,-progress,curve,motion.Offset,motion.Bank);
+                }
             }
-            // The crossed opening continues past the camera for a brief beat.
-            float passed=course==null || index==0 ? 1 : Mathf.Clamp01(progress*course[index].seconds/.38f);
-            field.SetVector("_Flight",new Vector4(1/distance,lens.dropletDepth,remaining,passed));
+            field.SetVector(ExitFrame,exitFrame);
+            // A stationary target stays in focus indefinitely, with its fit guide.
+            field.SetVector("_Flight",new Vector4(1/distance,lens.dropletDepth,remaining,course==null ? -1 : travel));
             field.SetVectorArray("_GateFrames",frames);
             field.SetVectorArray("_Portals",holes);
             field.SetVectorArray("_Panels",rules);

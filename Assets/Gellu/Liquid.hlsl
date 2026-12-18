@@ -162,6 +162,14 @@ float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa,float3 t
     float softness=lerp(.157,.018,smoothstep(.038,.238,_Tear.x));
     float strand=saturate(.5+.5*(dist-torn.w)/softness);
     dist=lerp(dist,torn.w,strand)-softness*strand*(1-strand);
+    // The raised part gets shallower and loses its thin edges first as
+    // it feeds the pool. Only the remaining crest carries body reflections.
+    float squeeze=0;
+    if(_Stage.w>0)
+    {
+        squeeze=smoothstep(.004,.145,printAge(0)-contactDelay(local)+.024*(1-data.a));
+        dist+=squeeze*squeeze*.28;
+    }
     aa=max(aa,min(aa*2,.59*fwidth(dist)));
     [branch] if(dist<=aa*1.6)
     {
@@ -210,6 +218,7 @@ float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa,float3 t
         tint+=_Roll.z*.118*lerp(pigment,tornColor,strand)+pickup.w*(1-strand);
         float3 c=enamel(dye,normal,rim,tint,.029+aa*3.6);
         c=coatLight(c,lip,screenAxis(lip.xy,_Player));
+        if(_Stage.w>0) c=lerp(c,bg,smoothstep(.08,.74,squeeze));
         // Let a passing tube catch the curved wet edge without tinting
         // the whole figure or changing the cut silhouette.
         float grazing=.36*rim+.22*dot(normal,normal);

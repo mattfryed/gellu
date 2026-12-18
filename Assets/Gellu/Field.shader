@@ -4,6 +4,8 @@ Shader "Gellu/Field"
     Properties
     {
         [HideInInspector] _MainTex ("Cell atlas", 2D) = "black" {}
+        [HideInInspector] _PrintDistance ("Impact distance", 2D) = "white" {}
+        [HideInInspector] _GelluType ("Finish lettering distance", 2D) = "white" {}
         [HideInInspector] _PressureMap ("Local paint pressure", 2D) = "black" {}
         [HideInInspector] _Sections ("Exposed and healing paint", 2D) = "black" {}
         [HideInInspector] _MaterialCells ("Material coordinates", 2D) = "black" {}

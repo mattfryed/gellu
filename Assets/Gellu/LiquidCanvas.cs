@@ -12,6 +12,8 @@ namespace Gellu
         public readonly Texture2D cells=Map(Goop.Size);
         readonly Texture2D cutCopy=Map(Goop.Size), pressure=Map(PaintWaves.Size);
         readonly Texture2D sections=Map(Goop.Size);
+        FinalPrint print;
+        PrintDistance printDistance;
 
         static Texture2D Map(int size) => new Texture2D(size,size,TextureFormat.RGBA32,false,true)
             {wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear,hideFlags=HideFlags.HideAndDontSave};
@@ -23,6 +25,7 @@ namespace Gellu
         public LiquidCanvas(Material field)
         {
             this.field=field;
+            field.SetTexture("_GelluType",Resources.Load<Texture2D>("GelluType"));
             field.SetTexture("_Body",body);
             field.SetTexture("_Debris",debris);
             field.SetTexture("_MaterialCells",cells);
@@ -30,6 +33,15 @@ namespace Gellu
             field.SetTexture("_PressureMap",pressure);
             field.SetTexture("_Sections",sections);
             field.SetFloat("_AtlasScale",1/Goop.Span);
+        }
+
+        public void CapturePrint(Goop goop,Vector4 player,int seed,Vector2 flow=default)
+        {
+            printDistance??=new PrintDistance();
+            printDistance.Capture(cells,goop.Score<10);
+            field.SetTexture("_PrintDistance",printDistance.map);
+            print??=new FinalPrint();
+            print.Capture(field,goop,player,seed,flow);
         }
 
         public void RecordCut()
@@ -88,6 +100,7 @@ namespace Gellu
             Release(cutCopy);
             Release(pressure);
             Release(sections);
+            Release(printDistance?.map);
             Release(horizontal);
             Release(body);
             Release(debris);

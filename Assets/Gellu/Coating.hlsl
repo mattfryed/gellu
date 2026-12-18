@@ -133,6 +133,10 @@ float3 layerStack(float2 q,float2 outside,float dist,float wet,
     float top=ceil(amount);
     float first=max(0,top-4);
     float3 color=ink(first);
+    // During transfer even layers below the four live cut fronts surface.
+    if(_Stage.w>0)
+        for(int buried=3;buried>0;buried--)
+            if(buried<=first) color=lerp(color,ink(buried-1),smoothstep(.006,.061,printAge(buried)-contactDelay(q)));
     float2 edge=0;
     [branch] if(_SectionState.x>0) edge=sectionAt(q*_AtlasScale+.5);
     float2 dir=outside*rsqrt(max(.04,dot(outside,outside)));
@@ -156,6 +160,9 @@ float3 layerStack(float2 q,float2 outside,float dist,float wet,
         float fresh=smoothstep(.015,.99,1-edge.y);
         float restore=smoothstep((i+.08)/4.3,(i+.96)/4.3,fresh);
         float visible=amountHere*(1-thin)*(1-exposed)*restore;
+        // Strip this pigment off the raised body only as it reaches the
+        // wall. Unreleased paint keeps its original pickup pattern.
+        if(_Stage.w>0) visible*=1-smoothstep(.006,.061,printAge(index)-contactDelay(q));
         float ridge=(1-smoothstep(0,.175,abs(peeled-rim)))*smoothstep(.01,.12,peeled);
         roll=max(roll,ridge*amountHere*restore);
         color=lerp(color,ink(index),visible);

@@ -33,7 +33,16 @@ In Play Mode, use **P** with **Input > Keyboard Preview** enabled. The switch pr
 | Parallax | How much the planes shift as Gellu moves. Set to zero to disable lateral follow. |
 | Droplet Depth | Extra perspective on shedding and cut paint as it approaches the camera. |
 
-The thin cyan or green guide stays at the point of impact. The approaching obstacle meets it at contact. In Perspective, up to three dimmer obstacle planes show the course ahead against a plain dark background. Camera motion and flying paint never enter the damage test.
+The thin cyan or green guide stays at the point of impact. The approaching obstacle meets it at contact. In Perspective, up to three more obstacles show the course ahead. Camera motion and flying paint never enter the damage test.
+
+## Tunnel lighting
+
+In **Perspective**, open **Main Camera > Gellu Game > Tunnel Lighting**. Each porcelain wall fills the rounded tunnel. Its opening reveals the next section's color. Neon, echo gates and pickups share the light between walls.
+
+- **Corner Radius** shapes the tunnel and the outside edge of every wall, including the finish. The hole and the cutting boundary stay fixed.
+- **Brightness** controls the ambient light and its reflection on the glaze. **Glow Width** spreads the light farther along the sides, floor and ceiling.
+- Edit the **Palette** swatches to choose the colors. **Cycle Seconds** sets the time per color, including the crossfade. Set it to zero to hold the colors in place. A single swatch lights the whole course.
+- The course seed shuffles the palette. Use a fixed **Seed** for repeatable comparisons. Pause the animated preview to inspect a frame and change swatches live. Use **Save Scene** in Edit Mode to keep the settings.
 
 ## Obstacle materials
 
@@ -41,6 +50,8 @@ Use **Main Camera > Gellu Game > Obstacle Materials** with **Perspective** selec
 
 - **Neon Color**, **Glow** and **Glass Reflection** control the illuminated Outline and Echo tubes. The glass spans the cutting band. The light outside it is harmless.
 - **Porcelain Color**, **Wall Thickness**, **Bevel** and **Glaze** control the solid panels. Thickness changes the visible depth of the opening. The back edge stays on the original cutting boundary.
+- **Foreground Blur** controls how far the neon tubes fall out of focus between Gellu and the lens. Try 0 for sharp glass or 2 for softer light.
+- After crossing, the porcelain opening stretches, rebounds once, then expands faster until the entire wall clears. The beveled edge stays sharp and the next guide appears through the opening. Try the quarter-speed preview to see the recoil.
 - In a timed run, a scrape leaves paint on the passing obstacle. Try grazing a wall with one arm. The paint follows the wall as Gellu moves away. The animated preview still leaves cuts to its manual controls.
 
 ## What to test
@@ -50,6 +61,16 @@ In practice, edit **Target** on Main Camera while playing. Try 0.2 clearance, th
 Move sideways and stop at the screen edge. The limbs should trail, swing forward and settle even if you keep tilting. Fit and cuts follow the bent body. The opening keeps its resting shape.
 
 Hold both buttons to start a 40-event course lasting 88.65 seconds. Follow the progress bar at the top. Clear an outline cleanly while covering its center for 6 goop. Standalone green pickups restore 17. Solid walls remove everything outside. The base tier holds 100. Each pickup adds to the score immediately. Paint repairs missing cells first. Every 100 surplus goop adds a coat. At zero you lose. The last plane stamps the surviving score. Set **Starting Goop** to 150 to test half a paint tier. **Seed** 0 varies each run. Other values reproduce a route.
+
+## Preview the final splat
+
+In **Open Animated Preview**, pick a pose, set Z rotation and click **Test Splat**. Try it during a turn in **Auto** to see how sideways motion directs the spray. The outermost coat hits first and spreads farthest. A ripple travels out from the center as the colors stretch into sheets. The strands contract along their original paths, and neighboring drops round out and merge where they landed. The base ink keeps the shape of the surviving pose, including cuts.
+
+Try **+17 Goop** and **+100 Goop** while viewing the print. Both replay the impact. Use **Replay Splat** at quarter speed to inspect the layers. **Back** resumes the previous view with your preview goop. For a repeatable spray the preview uses seed 1 when the scene seed is zero.
+
+To compare the color bands, add at least **+100 Goop**, let the splat settle, then pause. In **Gellu Game → Liquid → Goop Layers**, adjust **Final Splat Spread** from 0.25 to 2. At 1 the coats use the original spacing. Lower values gather them closer to the base silhouette and higher values spread them farther apart. The control updates the paused print and saves with the Liquid preset. It leaves body thickness, fit and score alone.
+
+The final wall has raised ceramic GELLU lettering. Try dragging Gellu off center in **Perspective** before **Test Splat** to see the goop cross a letter edge and collect where it meets the wall.
 
 ## Tune the body without a controller
 

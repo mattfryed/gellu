@@ -58,6 +58,8 @@ namespace Gellu
                         EditorGUILayout.LabelField("P switches lenses in Play Mode with Keyboard Preview enabled.",EditorStyles.wordWrappedMiniLabel);
                 }
                 using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(game.tunnelLighting)),true);
+                using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                     EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(game.obstacleMaterials)),true);
                 using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                 {
@@ -80,6 +82,7 @@ namespace Gellu
                 while(field.NextVisible(false))
                 {
                     if(field.name==nameof(game.flightCamera) || field.name==nameof(game.obstacleMaterials) ||
+                       field.name==nameof(game.tunnelLighting) ||
                        field.name==nameof(game.bodyShape) || field.name==nameof(game.internalFlow) ||
                        field.name==nameof(game.goopLayers) ||
                        field.name==nameof(game.flexAmount) || field.name==nameof(game.movementResponse) ||

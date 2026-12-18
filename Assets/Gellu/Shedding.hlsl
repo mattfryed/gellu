@@ -96,10 +96,14 @@ float3 drawDrops(float3 bg,float2 p,float aa,float3x3 rotation)
             sphere=lerp(sphere,free.xyz,saturate(_Flight.y))*flightScale(free.w);
         }
         float2 v=p-sphere.xy;
+        if(_Stage.w>0) sphere.z*=1-smoothstep(.015,.16,_PrintTime);
+        // The antialiasing band can still cover a pixel after the bead
+        // has fully transferred. It no longer has a surface normal.
+        if(sphere.z<=0) continue;
         float edge=length(v)-sphere.z;
         [branch] if(edge<aa)
         {
-            float2 n=v/sphere.z;
+            float2 n=v/max(aa,sphere.z);
             // The bead carries its own rank, reserve color and release-time
             // pigment. A pickup during flight cannot repaint it.
             float4 rest=_DropRest[i];
@@ -108,7 +112,7 @@ float3 drawDrops(float3 bg,float2 p,float aa,float3x3 rotation)
             float3 color=enamel(baseColor,n,saturate(dot(n,n)),_Roll.z*.118*pigment,.093);
             // The spring and radius control disappearance. Only the
             // subpixel silhouette receives fractional pixel coverage.
-            bg=lerp(bg,color,1-smoothstep(-aa,aa,edge));
+            bg=lerp(bg,color,saturate(sphere.z/aa)*(1-smoothstep(-aa,aa,edge)));
         }
     }
     return bg;

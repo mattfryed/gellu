@@ -7,7 +7,19 @@ float _Crease, _HasCuts, _AtlasScale, _Preview;
 float4 _Masses[5], _Roll;
 float4 _Ink1, _Ink2, _Ink3, _Ink4, _Coat;
 float4 _LayerResponse, _LayerLag[4], _SectionState;
-float4 _Flight; // inverse eye distance, droplet travel, depth to next gate, exit progress
+float4 _Flight; // inverse eye distance, droplet travel, depth to next gate, fraction to lens (-1 when stationary)
+float4 _PrintCore, _PrintFrame;
+float _PrintTime, _PrintStep;
+// Each skin lets go from the core toward the extremities. The innermost
+// layer is the last to touch the wall. Both views use the contact clock.
+float printAge(float tier)
+{
+    return _PrintTime-_PrintStep*max(0,_PrintCore.w-tier);
+}
+float contactDelay(float2 q)
+{
+    return min(.071,.032*length(q)+.005*(1+sin(q.x*6+3*q.y)));
+}
 Texture2D _Sections;
 float2 localPoint(float2 p, float4 frame)
 {

@@ -32,6 +32,7 @@ namespace Gellu
         int lastRegion;
         float clock, untilDrop, speed;
         Vector2 flow;
+        public Vector2 Flow => flow;
         public float Rebound { get; private set; }
 
         // Visual randomness never consumes a course or gameplay random value.

@@ -23,6 +23,10 @@ namespace Gellu
         [Tooltip("Strength of highlights on the enamel finish.")]
         [Range(0,2)] public float glaze=1;
 
+        [Header("Perspective")]
+        [Tooltip("Defocus on neon tubes between Gellu and the lens. Zero keeps the glass sharp. Porcelain openings stay sharp as they expand.")]
+        [Range(0,2)] public float foregroundBlur=1;
+
         static class Id
         {
             public static readonly int Neon=Shader.PropertyToID("_Neon"),
@@ -36,7 +40,7 @@ namespace Gellu
             var ceramic=porcelainColor.linear;
             field.SetVector(Id.Neon,new Vector4(gas.r,gas.g,gas.b,glow));
             field.SetVector(Id.Enamel,new Vector4(ceramic.r,ceramic.g,ceramic.b,glaze));
-            field.SetVector(Id.FinishParams,new Vector4(glassReflection,wallThickness,bevel,0));
+            field.SetVector(Id.FinishParams,new Vector4(glassReflection,wallThickness,bevel,foregroundBlur));
         }
     }
 }

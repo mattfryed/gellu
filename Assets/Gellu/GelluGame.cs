@@ -9,6 +9,7 @@ namespace Gellu
         public TiltInput input=new TiltInput();
         public bool showPose=true;
         public FlightCamera flightCamera=new FlightCamera();
+        public TunnelLighting tunnelLighting=new TunnelLighting();
         public ObstacleMaterials obstacleMaterials=new ObstacleMaterials();
         [Range(0,1.5f)] public float bendStrength=1;
         [Tooltip("Zero selects a fresh course every run.")] public int seed;
@@ -46,7 +47,7 @@ namespace Gellu
         readonly BodyMotion bodyMotion=new BodyMotion();
         readonly FlightPath path=new FlightPath();
         Vector2 position, movement;
-        float rotation, clock, change, chordTime, regrowDelay, lastPaint, sampleTimer;
+        float rotation, clock, lightTime, change, chordTime, regrowDelay, lastPaint, sampleTimer;
         int index, runSeed;
         bool armed, dirty, captured, resuming, paintOnGate;
         float messageTime, scoreChange;
@@ -133,7 +134,7 @@ namespace Gellu
             goop.Reset(startingGoop);
             liquid.Reset();
             index=0;
-            clock=change=rotation=regrowDelay=sampleTimer=chordTime=messageTime=0;
+            lightTime=clock=change=rotation=regrowDelay=sampleTimer=chordTime=messageTime=0;
             armed=paintOnGate=false;
             bodyMotion.Reset();
             path.Reset();
@@ -185,6 +186,7 @@ namespace Gellu
 
         void Tick(float dt)
         {
+            if(phase==Phase.Play) lightTime+=dt;
             if(phase==Phase.Ready || Done)
             {
                 clock+=dt;
@@ -267,6 +269,10 @@ namespace Gellu
             clock-=gate.seconds;
             if(gate.kind==Gate.Finish)
             {
+                // Stamp the last pose, including any movement on the crossing
+                // frame. Keep that atlas fixed while the result spreads.
+                canvas.Draw(goop,rig,internalFlow,0,dirty);
+                canvas.CapturePrint(goop,Frame(position,rotation),runSeed,liquid.Flow);
                 phase=Phase.Print;
                 return;
             }
@@ -303,7 +309,8 @@ namespace Gellu
 
         void DrawField(float dt)
         {
-            canvas.Draw(goop,rig,internalFlow,dt,dirty);
+            if(phase==Phase.Print) goopLayers.BindPrint(field,clock);
+            else canvas.Draw(goop,rig,internalFlow,dt,dirty);
             dirty=false;
             bool playing=phase==Phase.Play;
             if(!Done && !resuming)
@@ -313,6 +320,7 @@ namespace Gellu
             obstacleMaterials.Bind(field);
             field.SetFloat("_Preview",Previewing ? 1 : 0);
             var gate=Current;
+            tunnelLighting.Bind(field,practice ? null : run,index,gate.kind,runSeed,lightTime);
             field.SetVector("_Player",Frame(position,rotation));
             FlightPath.BindGate(field,goop.hole,gate,Progress,bendStrength);
             // Track motion in both modes so a mid-turn switch stays in phase.
@@ -381,7 +389,7 @@ namespace Gellu
                 Text(0,0,w-184*s,$"{scoreChange:+0.0;-0.0}",17,TextAnchor.MiddleRight,
                     scoreChange>0?mint:new Color(1,.42f,.3f));
             }
-            if(Done)
+            if(phase==Phase.Empty || (phase==Phase.Print && clock>.45f+FinalPrint.ReleaseInterval*goop.VisiblePaint))
             {
                 Bar(h*.15f-26*s,52*s,w,dark);
                 Text(0,h*.15f-21*s,w,phase==Phase.Empty ? "OUT OF GOOP" : $"FINAL PRINT     /     {goop.Score:000.0}",28,TextAnchor.MiddleCenter,Color.white);

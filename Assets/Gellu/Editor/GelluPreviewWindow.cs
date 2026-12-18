@@ -31,7 +31,7 @@ namespace Gellu
         GelluStudio studio;
         int dragControl;
         Vector2 lastPointer;
-        bool paused, slow;
+        bool paused, slow, pausedBeforeSplat;
         double lastFrame;
 
         public static void Open(GelluGame game)
@@ -133,6 +133,22 @@ namespace Gellu
             if(EditorApplication.timeSinceStartup-lastFrame>=1.0/60) Repaint();
         }
 
+        void ViewToolbar()
+        {
+            var nextView=(PreviewView)GUILayout.Toolbar((int)view,views,EditorStyles.toolbarButton);
+            var e=Event.current;
+            if(view!=PreviewView.Body && e.type==EventType.KeyDown && e.keyCode==KeyCode.P &&
+               e.modifiers==EventModifiers.None && !EditorGUIUtility.editingTextField)
+            {
+                nextView=view==PreviewView.Perspective ? PreviewView.Orthographic : PreviewView.Perspective;
+                e.Use();
+            }
+            if(view==nextView) return;
+            StopDrag();
+            view=nextView;
+            studio.SetView(view);
+        }
+
         void OnGUI()
         {
             if(!source || EditorApplication.isPlayingOrWillChangePlaymode)
@@ -146,33 +162,30 @@ namespace Gellu
                 studio.SetMotion(motion);
                 studio.SetView(view);
             }
-            var nextView=(PreviewView)GUILayout.Toolbar((int)view,views,EditorStyles.toolbarButton);
-            var e=Event.current;
-            if(view!=PreviewView.Body && e.type==EventType.KeyDown && e.keyCode==KeyCode.P &&
-               e.modifiers==EventModifiers.None && !EditorGUIUtility.editingTextField)
-            {
-                nextView=view==PreviewView.Perspective ? PreviewView.Orthographic : PreviewView.Perspective;
-                e.Use();
-            }
-            if(view!=nextView)
-            {
-                StopDrag();
-                view=nextView;
-                studio.SetView(view);
-            }
+            bool printing=studio.Printing;
+            if(!printing) ViewToolbar();
             bool flying=view!=PreviewView.Body;
             using(new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
                 paused=GUILayout.Toggle(paused,paused ? "Resume" : "Pause",EditorStyles.toolbarButton,GUILayout.Width(62));
                 slow=GUILayout.Toggle(slow,slowLabel,EditorStyles.toolbarButton,GUILayout.Width(38));
-                var next=(Pose)GUILayout.Toolbar((int)pose,poseNames,EditorStyles.toolbarButton);
-                if(next!=pose)
+                if(printing)
                 {
-                    pose=next;
-                    studio.Switch(next,paused ? 0 : source.poseTime);
+                    if(GUILayout.Button("Replay Splat",EditorStyles.toolbarButton)) { paused=false; studio.TestSplat(); }
+                    if(GUILayout.Button("Back",EditorStyles.toolbarButton)) { paused=pausedBeforeSplat; studio.EndSplat(); }
+                }
+                else
+                {
+                    var next=(Pose)GUILayout.Toolbar((int)pose,poseNames,EditorStyles.toolbarButton);
+                    if(next!=pose)
+                    {
+                        pose=next;
+                        studio.Switch(next,paused ? 0 : source.poseTime);
+                    }
                 }
             }
 
+            if(!printing)
             using(new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
                 GUILayout.Label("Movement",EditorStyles.miniLabel,GUILayout.Width(68));
@@ -184,11 +197,15 @@ namespace Gellu
                 GUILayout.Label($"Goop   {studio.Score:0.0}",EditorStyles.miniLabel,GUILayout.Width(78));
                 if(GUILayout.Button(pickupLabel,EditorStyles.toolbarButton)) { paused=false; studio.Collect(17); }
                 if(GUILayout.Button(layerLabel,EditorStyles.toolbarButton)) { paused=false; studio.Collect(100); }
-                if(GUILayout.Button(resetGoopLabel,EditorStyles.toolbarButton)) studio.ResetGoop();
+                if(GUILayout.Button(resetGoopLabel,EditorStyles.toolbarButton))
+                {
+                    if(printing) paused=false;
+                    studio.ResetGoop();
+                }
             }
 
             Rect rect=GUILayoutUtility.GetRect(1,1,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true));
-            ViewInput(rect);
+            if(!printing) ViewInput(rect);
             if(Event.current.type==EventType.Repaint && rect.width>1 && rect.height>1)
             {
                 double now=EditorApplication.timeSinceStartup;
@@ -197,6 +214,11 @@ namespace Gellu
                 float scale=Mathf.Min(EditorGUIUtility.pixelsPerPoint,1100/Mathf.Max(rect.width,rect.height));
                 var image=studio.Draw(source,slow ? dt*.25f : dt,angles,zoom,Mathf.RoundToInt(rect.width*scale),Mathf.RoundToInt(rect.height*scale));
                 GUI.DrawTexture(rect,image);
+            }
+            if(printing)
+            {
+                EditorGUILayout.LabelField("Final splat   \u00b7   Add goop to compare layers",EditorStyles.centeredGreyMiniLabel);
+                return;
             }
             string hint=flying ? "Drag to move   \u00b7   P to compare   \u00b7   Right-click for +17"
                 : !studio.CanPlacePickup ? "Tilted view   \u00b7   Reset View for right-click pickups"
@@ -225,6 +247,13 @@ namespace Gellu
                 }
                 using(new EditorGUI.DisabledScope(!studio.CutActive))
                     if(GUILayout.Button("Regrow")) { paused=false; studio.Regrow(); }
+                if(GUILayout.Button("Test Splat"))
+                {
+                    StopDrag();
+                    pausedBeforeSplat=paused;
+                    paused=false;
+                    studio.TestSplat();
+                }
             }
             EditorGUILayout.Space();
         }

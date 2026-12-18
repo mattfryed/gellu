@@ -25,9 +25,12 @@ namespace Gellu
         PreviewView mode;
         Target[] course;
         int courseSeed, gateIndex, firstBend;
-        float gateTime, fitTimer;
+        float gateTime, fitTimer, lightTime;
         Vector2 drag;
         float travelTime;
+        float printTime;
+        bool capturePrint;
+        internal bool Printing { get; private set; }
         internal Vector2 Position { get; private set; }
         internal float Score => paint.Score;
         internal bool CanPlacePickup { get; private set; }
@@ -84,7 +87,7 @@ namespace Gellu
 
         internal void Drag(Vector2 delta)
         {
-            if(travel==PreviewMotion.Drag) drag+=delta;
+            if(!Printing && travel==PreviewMotion.Drag) drag+=delta;
         }
 
         // Repeatable starts, stops and a quick change of direction. The
@@ -128,13 +131,32 @@ namespace Gellu
             motion.Reset();
             regrowing=false;
             dirty=true;
+            if(Printing) TestSplat();
         }
 
         internal void Collect(float amount)
         {
             paint.Collect(amount);
             regrowing=paint.Lost>0;
+            if(!Printing) return;
+            // While the course is frozen a toolbar pickup would otherwise
+            // show up in the print without ever being visible on the body.
+            if(!regrowing)
+            {
+                float layers=Mathf.Abs(paint.VisiblePaint-paint.Coating);
+                dirty|=paint.AdvanceCoating(.1f+paint.Layers.growTime*(1+layers));
+            }
+            TestSplat();
         }
+
+        internal void TestSplat()
+        {
+            Printing=capturePrint=true;
+            printTime=0;
+            CanPlacePickup=false;
+        }
+
+        internal void EndSplat() => Printing=capturePrint=false;
 
         // Match the last rendered frame's UV and localPoint transforms. A
         // tilted volume needs a depth hit, so use the toolbar in that view.
@@ -184,10 +206,11 @@ namespace Gellu
                 course=Course.Create(courseSeed==0 ? 1 : courseSeed);
                 firstBend=Mathf.Max(0,System.Array.FindIndex(course,g=>g.bend!=Vector2.zero));
                 gateIndex=firstBend;
-                gateTime=fitTimer=0;
+                gateTime=fitTimer=lightTime=0;
                 path.Reset();
             }
             gateTime+=dt;
+            lightTime+=dt;
             while(gateTime>=course[gateIndex].seconds)
             {
                 gateTime-=course[gateIndex].seconds;
@@ -205,7 +228,7 @@ namespace Gellu
             path.Step(dt,Position,movement,gate.bend*game.bendStrength);
             FlightPath.BindGate(material,opening,gate,Progress,game.bendStrength);
             if(mode==PreviewView.Perspective)
-                path.Bind(material,game.flightCamera,size,course,gateIndex,Progress,game.bendStrength);
+                path.Bind(material,game.flightCamera,size,course,gateIndex,Progress,game.bendStrength,firstBend);
         }
 
         internal RenderTexture Draw(GelluGame game,float dt,Vector3 angles,float zoom,int width,int height)
@@ -226,12 +249,19 @@ namespace Gellu
                 startingGoop=game.startingGoop;
                 ResetGoop();
             }
+            // Freeze the live pose, cut and course. Only the print clock runs
+            // until Back, including during a replay with extra paint.
+            if(Printing)
+            {
+                printTime+=dt;
+                dt=0;
+            }
             float aspect=width/(float)height;
             bool flying=mode!=PreviewView.Body;
-            float size=flying ? FlightCamera.HalfHeight(aspect) : game.bodyShape.PreviewSize(aspect)/zoom;
-            if(flying) angles.x=angles.y=0;
+            float size=flying || Printing ? FlightCamera.HalfHeight(aspect) : game.bodyShape.PreviewSize(aspect)/zoom;
+            if(flying || Printing) angles.x=angles.y=0;
             else if(travel!=PreviewMotion.Still) size*=1.42f;
-            var movement=Move(dt,size,aspect,game.bodyShape.PreviewSize(1)*.87f);
+            var movement=Printing ? Vector2.zero : Move(dt,size,aspect,game.bodyShape.PreviewSize(1)*.87f);
             var axis=Silhouette.Rotate(Vector2.right,angles.z);
             bool turning=player.z!=axis.x || player.w!=axis.y;
             player=new Vector4(Position.x,Position.y,axis.x,axis.y);
@@ -246,27 +276,41 @@ namespace Gellu
             if(regrowing && paint.Grow(dt,game.internalFlow.regrowTime)>0) dirty=true;
             if(paint.Lost==0) regrowing=false;
             canvas.Draw(paint,rig,game.internalFlow,dt,dirty);
-            motion.Step(dt,rig,paint,Position,angles.z,movement,0,game.bounce,game.shedding,true);
-            motion.Bind(material,game.baseInk,game.surfaceFlow,game.bounce,true);
+            if(!Printing) motion.Step(dt,rig,paint,Position,angles.z,movement,0,game.bounce,game.shedding,true);
+            motion.Bind(material,game.baseInk,game.surfaceFlow,game.bounce,!Printing);
             game.obstacleMaterials.Bind(material);
             if(mode!=PreviewView.Perspective) material.SetVector("_Flight",Vector4.zero);
-            if(flying) BindCourse(game,dt,size,angles.z,movement,dirty);
+            if(Printing)
+            {
+                if(capturePrint || dirty)
+                {
+                    canvas.CapturePrint(paint,player,game.seed==0 ? 1 : game.seed,motion.Flow);
+                    capturePrint=false;
+                }
+                bool perspective=flying ? mode==PreviewView.Perspective : game.flightCamera.perspective;
+                float lens=perspective ? 1/game.flightCamera.Distance(size) : 0;
+                material.SetVector("_Flight",new Vector4(lens,game.flightCamera.dropletDepth,0,0));
+                game.goopLayers.BindPrint(material,printTime);
+            }
+            else if(flying) BindCourse(game,dt,size,angles.z,movement,dirty);
             else
             {
                 material.SetVectorArray("_Bones",rig.bones);
                 material.SetVectorArray("_Profiles",rig.profiles);
             }
+            if(flying || Printing)
+                game.tunnelLighting.Bind(material,course,gateIndex,Gate.Finish,game.seed==0 ? 1 : game.seed,lightTime);
             dirty=false;
             material.SetFloat("_Preview",0);
             material.SetVector("_Player",player);
             material.SetVector("_Mark",mark);
             material.SetVector("_FX",new Vector4(paint.Fragments.Active?1:0,lastPaint,paint.Score,flying ? paint.Fit : 1));
-            material.SetVector("_Stage",new Vector4(flying ? Progress : 1,paint.Coating,0,0));
+            material.SetVector("_Stage",new Vector4(flying && !Printing ? Progress : 1,paint.Coating,0,Printing ? 1 : 0));
             var rotation=Matrix4x4.Rotate(Quaternion.Euler(angles));
             // Ease into the volumetric lighting over the first few degrees of tilt.
             float tilt=Mathf.SmoothStep(0,1,(1-rotation.m22)*60);
             material.SetMatrix("_StudioRotation",rotation);
-            view=new Vector4(size*aspect,size,tilt,flying ? 1 : 0);
+            view=new Vector4(size*aspect,size,tilt,flying || Printing ? 1 : 0);
             material.SetVector("_View",view);
             if(!image || image.width!=width || image.height!=height)
             {
@@ -277,7 +321,7 @@ namespace Gellu
             var previous=RenderTexture.active;
             try { Graphics.Blit(null,image,material,0); }
             finally { RenderTexture.active=previous; }
-            CanPlacePickup=Mathf.Abs(angles.x)<.01f && Mathf.Abs(angles.y)<.01f;
+            CanPlacePickup=!Printing && Mathf.Abs(angles.x)<.01f && Mathf.Abs(angles.y)<.01f;
             return image;
         }
 

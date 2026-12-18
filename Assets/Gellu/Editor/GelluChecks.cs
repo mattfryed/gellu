@@ -76,11 +76,11 @@ namespace Gellu
                 };
                 game.goopLayers=new GoopLayers {
                     thickness=.75f,growTime=1.25f,edgeRoll=1.5f,drift=.5f,secondInk=Color.cyan,
-                    inertia=1.375f,cutCurl=.625f,pickupResponse=1.25f
+                    inertia=1.375f,cutCurl=.625f,pickupResponse=1.25f,finalSplatSpread=1.5f
                 };
                 var fluid=GelluPresets.Capture(game,false);
                 game.internalFlow=new InnerFlow();
-                game.goopLayers=new GoopLayers {thickness=.5f,inertia=0,cutCurl=0,pickupResponse=0};
+                game.goopLayers=new GoopLayers {thickness=.5f,inertia=0,cutCurl=0,pickupResponse=0,finalSplatSpread=.25f};
                 game.flexAmount=.0625f;
                 game.movementResponse=new MovementResponse {armBend=1.25f};
                 game.bounce=.4f;
@@ -101,7 +101,8 @@ namespace Gellu
                     Check(game.bounce==.4f && game.bodyShape.legs.overallLength==1.3f,"Body preset changed liquid");
                     Check(game.flexAmount==.0625f && game.movementResponse.armBend==1.25f,"Body preset changed movement");
                     Check(game.goopLayers.thickness==.5f && game.goopLayers.inertia==0 &&
-                        game.goopLayers.cutCurl==0 && game.goopLayers.pickupResponse==0,"Body preset changed goop layers");
+                        game.goopLayers.cutCurl==0 && game.goopLayers.pickupResponse==0 &&
+                        game.goopLayers.finalSplatSpread==.25f,"Body preset changed goop layers");
                     Load(false,"{\"internalFlow\":{\"strength\":0.5}}");
                     Check(game.goopLayers.thickness==new GoopLayers().thickness && game.goopLayers.growTime>0,
                         "Legacy liquid preset lost layer defaults");
@@ -116,13 +117,14 @@ namespace Gellu
                         "Old liquid preset lost the defaults for pigment, pressure or fragments");
                     Load(false,"{\"goopLayers\":{\"thickness\":0.75}}");
                     Check(game.goopLayers.thickness==.75f && game.goopLayers.inertia==1 &&
-                        game.goopLayers.cutCurl==1 && game.goopLayers.pickupResponse==1,
+                        game.goopLayers.cutCurl==1 && game.goopLayers.pickupResponse==1 && game.goopLayers.finalSplatSpread==1,
                         "Existing goop layer preset lost its thickness or disabled new responses");
                     Load(false,fluid);
                     var layers=game.goopLayers;
                     Check(layers.thickness==.75f && layers.growTime==1.25f && layers.edgeRoll==1.5f &&
                         layers.drift==.5f && layers.secondInk==Color.cyan,"Liquid preset lost layer settings");
-                    Check(layers.inertia==1.375f && layers.cutCurl==.625f && layers.pickupResponse==1.25f,
+                    Check(layers.inertia==1.375f && layers.cutCurl==.625f && layers.pickupResponse==1.25f &&
+                        layers.finalSplatSpread==1.5f,
                         "Liquid preset lost layer responses");
                     var response=game.movementResponse;
                     Check(game.flexAmount==0 && response.armBend==.5f && response.legBend==.75f &&
@@ -199,6 +201,21 @@ namespace Gellu
                     Draw();
                     Check(studio.Progress>progress && studio.Score==score && studio.Position==point,
                         "Preview did not resume cleanly");
+                    progress=studio.Progress;
+                    studio.TestSplat();
+                    Draw(dt:.32f);
+                    Check(studio.Printing && !studio.CanPlacePickup && studio.Position==point &&
+                        studio.Progress==progress && studio.Score==score,"Final print changed the run");
+                    studio.Collect(17);
+                    Draw(dt:.5f);
+                    studio.TestSplat();
+                    Draw(dt:.5f);
+                    Check(Mathf.Abs(studio.Score-score-17)<.001f && studio.Progress==progress,
+                        "Replaying a partial coat changed the score or the flight");
+                    studio.EndSplat();
+                    Draw(dt:0);
+                    Check(!studio.Printing && studio.CanPlacePickup && studio.Progress==progress &&
+                        studio.Position==point,"Back did not restore the live preview");
                     studio.SetView(PreviewView.Body);
                     Draw(dt:0);
                     Check(studio.Position==Vector2.zero,"Body view kept the flight offset");
@@ -243,6 +260,9 @@ namespace Gellu
                         point.y=-13*lens.tunnelDepth;
                         Check((Project(point)-expected*lens.Scale(half,1)).sqrMagnitude<1e-8f,
                             "The tunnel does not match the camera projection");
+                        point.y=13*lens.tunnelDepth*.25f;
+                        Check((Project(point)-expected*lens.Scale(half,-.25f)).sqrMagnitude<1e-8f,
+                            "The departing plane does not match the camera projection");
                     }
                 }
             }
@@ -400,8 +420,173 @@ namespace Gellu
             gas.w=finish.glow;
             wall.w=finish.glaze;
             Check(field.GetVector("_Neon")==gas && field.GetVector("_Enamel")==wall &&
-                field.GetVector("_FinishParams")==new Vector4(.75f,.625f,.125f,0),"Incorrect obstacle shader parameters");
+                field.GetVector("_FinishParams")==new Vector4(.75f,.625f,.125f,1),"Incorrect obstacle shader parameters");
+            finish.foregroundBlur=0;
+            finish.Bind(field);
+            Check(field.GetVector("_FinishParams").w==0,"Foreground blur could not be disabled");
             Check(field.GetVector("_Rules")==rules,"Obstacle materials changed the cutting bands");
+        }
+
+        static void CheckPlaneCrossing(Material field)
+        {
+            var route=Course.Create(37);
+            var lens=new FlightCamera();
+            var path=new FlightPath();
+            float half=FlightCamera.HalfHeight(16f/9);
+            int first=Array.FindIndex(route,g=>g.bend!=Vector2.zero);
+            float Departing() => field.GetVectorArray("_Panels")[3].x;
+            void Bind(int index,float progress,int start=0) => path.Bind(field,lens,half,route,index,progress,1,start);
+            Bind(first,0,first);
+            Check(Departing()<0,"Preview started with a wall from before the first bend");
+            path.Step(.1f,Vector2.one,Vector2.right,route[first].bend);
+            Bind(first,1);
+            var contact=field.GetVectorArray("_GateFrames")[0];
+            Bind(first+1,0,first);
+            Check(Departing()==(int)route[first].kind && field.GetVector("_ExitFrame")==contact,
+                "Crossing changed the plane or its transform");
+
+            // Sample the first off-center wall at equal time intervals after
+            // its initial stretch and recoil. Only the departing hole grows.
+            int wall=Array.FindIndex(route,g=>g.kind==Gate.Solid);
+            float Expansion(float seconds)
+            {
+                Bind(wall+1,seconds/route[wall+1].seconds);
+                return field.GetVectorArray("_Panels")[3].w;
+            }
+            Bind(wall,1);
+            var wallFrame=field.GetVectorArray("_GateFrames")[0];
+            Check(Expansion(0)==0 && Departing()==(int)Gate.Solid && field.GetVector("_ExitFrame")==wallFrame &&
+                  field.GetVectorArray("_Panels")[3].z==route[wall].clearance,"Wall opening changed at contact");
+            float stretch=Expansion(.10f), recoil=Expansion(.175f);
+            Check(stretch>recoil && recoil>=0,"Wall opening lost its initial elastic rebound");
+            float a=Expansion(.28f), b=Expansion(.43f), c=Expansion(.58f), d=Expansion(.73f);
+            Check(b>a && c-b>b-a && d-c>c-b,"Wall opening did not accelerate outward");
+            Check(Expansion(.90f)>=10,"Wall opening left porcelain at the corners");
+            Bind(wall+2,.25f);
+            Check(field.GetVectorArray("_Panels")[3].w==0,"Neon inherited the wall expansion");
+            Check(Expansion(route[wall+1].seconds)==0 && Departing()<0,"An inactive wall kept expanding");
+
+            // Inverse magnification is linear in track distance, even when
+            // the times to the next two gates differ or the camera banks.
+            foreach(float duration in new[]{1f,4f})
+            {
+                route[first+1].seconds=duration;
+                Bind(first+1,.25f,first);
+                var exit=field.GetVector("_ExitFrame");
+                var next=field.GetVectorArray("_GateFrames")[0];
+                float Inverse(Vector4 frame) => new Vector2(frame.z,frame.w).magnitude;
+                float travel=.25f*13*lens.tunnelDepth/lens.Distance(half);
+                Check(Mathf.Abs(field.GetVector("_Flight").w-travel)<1e-5f &&
+                      Mathf.Abs(Inverse(exit)-(1-travel))<1e-5f && Mathf.Abs(Inverse(next)-(1+3*travel))<1e-5f,
+                      "The passed plane moved independently of the next one");
+            }
+            lens.fieldOfView=70;
+            lens.tunnelDepth=2;
+            Bind(first+1,.3f);
+            Check(Departing()<0,"Rendered a plane behind the eye");
+            lens.fieldOfView=25;
+            lens.tunnelDepth=.4f;
+            Bind(first+1,1);
+            Check(Departing()<0,"Kept a foreground plane through a second crossing");
+            path.Bind(field,lens,half,null,first,0,1);
+            Check(Departing()<0 && field.GetVector("_Flight").w<0,"Practice inherited a moving obstacle");
+        }
+
+        static void CheckTunnel(Material field)
+        {
+            var lights=new TunnelLighting {cornerRadius=2,brightness=.75f,glowWidth=1.25f,cycleSeconds=5};
+            var route=Course.Create(37);
+            int wall=Array.FindIndex(route,g=>g.kind==Gate.Solid);
+            Vector4[] At(int index,float seconds,int seed=37)
+            {
+                lights.Bind(field,route,index,route[index].kind,seed,seconds);
+                return field.GetVectorArray("_TunnelColors");
+            }
+            var ahead=At(wall-1,0);
+            var settings=field.GetVector("_TunnelParams");
+            Check(settings.x==2 && settings.y==.75f && settings.z==1.25f,"Tunnel controls missed the shader");
+            var near=At(wall,0);
+            var past=At(wall+1,0);
+            Check(ahead[0]==near[0] && ahead[2]==near[1] && past[5]==near[0] && past[0]==near[1],
+                "Tunnel color jumped as a divider moved between camera slots");
+            Check(past[0]==past[4],"An outline or pickup split the long tunnel section");
+            Check(near[0]!=near[1] && At(wall,lights.cycleSeconds)[0]!=near[0],
+                "The tunnel lost its section contrast or palette cycle");
+            var paused=At(wall,3);
+            At(wall,3,83);
+            var replay=At(wall,3);
+            Check(replay[0]==paused[0] && replay[1]==paused[1],"Replaying a seed changed the paused tunnel");
+            lights.cycleSeconds=0;
+            Check(At(wall,15)[0]==near[0],"Zero cycle time failed to hold the initial color");
+
+            lights.palette=new[]{new Color(.5f,.25f,.75f)};
+            lights.Bind(field,null,0,Gate.Solid,37,1);
+            var practice=field.GetVectorArray("_TunnelColors");
+            Vector4 tint=lights.palette[0].linear;
+            Check((Vector3)practice[0]==(Vector3)tint && practice[0]==practice[1],
+                "Practice ignored a one-color tunnel palette");
+            lights.palette=Array.Empty<Color>();
+            lights.Bind(field,null,0,Gate.Outline,37,0);
+            Check(((Vector3)field.GetVectorArray("_TunnelColors")[0]).sqrMagnitude>0,
+                "An empty palette left practice without tunnel lighting");
+        }
+
+        static void CheckFinalPrint(Material field)
+        {
+            var paint=new Goop();
+            var rig=new Silhouette();
+            var flow=new InnerFlow();
+            using var canvas=new LiquidCanvas(field);
+            var type=field.GetTexture("_GelluType") as Texture2D;
+            Check(type && type.width==2048 && type.height==512 && type.format==TextureFormat.R16 &&
+                  type.wrapMode==TextureWrapMode.Clamp && type.filterMode==FilterMode.Bilinear,
+                  "Missing finish lettering or invalid distance texture settings");
+            Vector4 Print()
+            {
+                canvas.Draw(paint,rig,flow,0,true);
+                canvas.CapturePrint(paint,new Vector4(0,0,1,0),1);
+                return field.GetVector("_PrintCore");
+            }
+            var first=Print();
+            Check(first.z>1 && first.w==0,"Base print lost magnification or gained a coat");
+            var still=field.GetVectorArray("_PrintJets");
+            canvas.CapturePrint(paint,new Vector4(0,0,1,0),1,Vector2.right);
+            var moving=field.GetVectorArray("_PrintJets");
+            float deflection=0;
+            for(int i=0;i<still.Length;i++)
+            {
+                Check(still[i].x==moving[i].x && still[i].y==moving[i].y,
+                    "Moving the print detached its spray from the captured pose");
+                deflection+=moving[i].z-still[i].z;
+            }
+            Check(deflection>0,"Incoming motion did not carry any paint forward");
+            var distances=field.GetTexture("_PrintDistance") as Texture2D;
+            Check(distances && distances.GetPixelBilinear(.5f,.5f).r<-.1f &&
+                distances.GetPixelBilinear(.95f,.95f).r>1,"Missing volume or distance beyond the print");
+            int tip=Silhouette.TipIndex(0);
+            var hand=rig.bones[tip];
+            float AtHand() => distances.GetPixelBilinear(.5f+hand.z/Goop.Span,.5f+hand.w/Goop.Span).r;
+            Check(AtHand()<0,"The hand left no impression");
+            paint.Evaluate(rig,default,0,new Target(Gate.Solid,Pose.Spread,-.5f,0,0,.1f,1),true);
+            int lost=paint.Lost;
+            var cut=Print();
+            Check(lost>0 && paint.Lost==lost && cut.x<first.x && cut.w==0,
+                "Print did not follow the surviving material");
+            Check(AtHand()>0,"Severed hand remained in the distance texture");
+            paint.Reset(200);
+            Check(Print().w==1,"Exact tier added a phantom print");
+            float beforeSpread=paint.Score;
+            paint.Layers.BindPrint(field,.5f);
+            Check(field.GetFloat("_PrintSpread")==1,"Final splat lost its default spread");
+            paint.Layers.finalSplatSpread=2;
+            paint.Layers.BindPrint(field,.5f);
+            Check(field.GetFloat("_PrintSpread")==2,"Paused print did not pick up the new spread");
+            Check(field.GetFloat("_PrintTime")==.5f && paint.Score==beforeSpread,
+                "Changing spread advanced the clock or changed the paint budget");
+            paint.Collect(17);
+            Check(Mathf.Abs(Print().w-1.17f)<.0001f,"Print missed an unsettled pickup");
+            paint.Reset(707);
+            Check(Mathf.Abs(Print().w-6.07f)<.0001f,"Print dropped the last course coat");
         }
 
         static void CheckLiquid(Shader shader)
@@ -412,6 +597,9 @@ namespace Gellu
             {
                 Check(field.FindPass("Density")==1 && field.HasProperty("_MainTex"),"Missing liquid filter pass or source");
                 CheckObstacleMaterials(field);
+                CheckPlaneCrossing(field);
+                CheckTunnel(field);
+                CheckFinalPrint(field);
                 CheckLayerContact(cells);
                 var goop=new Goop();
                 var rig=new Silhouette();

@@ -18,6 +18,8 @@ float field(float2 p)
     return d-_Rules.y;
 }
 
+#include "Tunnel.hlsl"
+
 float3 classicField(float2 p,float aa)
 {
     int kind=(int)_Rules.x;
@@ -30,6 +32,12 @@ float3 classicField(float2 p,float aa)
     float nearD=abs(wallD);
     if(kind==1 && wallD>0) nearD=abs(wallD-min(3,round(wallD/_Rules.w))*_Rules.w);
     float3 bg=float3(.009,.012,.018);
+    [branch] if(kind==4)
+    {
+        float2 local=(p-_Rail.xy)/scale;
+        FinishSurface hit=finishSurface(local,float2(0,0),aa/scale);
+        return porcelain(bg,p,local,2,2,aa/scale,1-t,hit,0);
+    }
     float3 white=float3(.84,.87,.87);
     float3 c=bg;
     float2 box=abs(p-_Rail.xy)-float2(7.1,3.98)*scale;
@@ -38,9 +46,9 @@ float3 classicField(float2 p,float aa)
     float borderLine=1-smoothstep(aa,aa*2,abs(edge));
     // Keep just the boundary of the approaching obstacle plane.
     c+=borderLine*.26+inside*.012;
-    if(kind==2 || kind==4)
+    if(kind==2)
     {
-        float wall=kind==4 ? 1 : smoothstep(-aa,aa,wallD);
+        float wall=smoothstep(-aa,aa,wallD);
         c=lerp(c,white*(.35+.65*t),inside*wall);
     }
     if(kind<3)
@@ -60,35 +68,30 @@ float3 classicField(float2 p,float aa)
     return c;
 }
 
-#include "Tunnel.hlsl"
+#include "FinalPrint.hlsl"
 
 float4 drawCourse(float2 p,float aa)
 {
-    float3 c,tubeLight=0;
-    [branch] if(_Flight.x>0) c=perspectiveField(p,aa,tubeLight);
-    else c=classicField(p,aa);
-    float3 white=float3(.84,.87,.87);
-    if(_FX.x>0 && _Liquid.w<=0)
+    float3 c=0,tubeLight=0;
+    bool raised=_Liquid.w>0;
+    [branch] if(_Stage.w>0)
     {
-        float dye;
-        float4 patch=cutSurface(p,float3x3(1,0,0,0,1,0,0,0,1),dye);
-        c=drawCut(c,patch,dye,aa);
+        float2 contact;
+        c=finalPrint(p,aa,contact);
+        p=contact;
+        raised=printAge(0)<.32;
     }
-    if(_Stage.w==1)
+    else
     {
-        // Final print. Each earned paint tier leaves a separate ring.
-        float2 impact=p-_Player.xy*.48;
-        float r=length(impact)/(.35+sqrt(_FX.z*.01)*.93);
-        float a=atan2(impact.y,impact.x);
-        r+=.07*sin(7*a)+.06*sin(13*a)+.035*sin(31*a);
-        float2 grid=impact*3;
-        float2 jitter=float2(hash21(floor(grid)+5),hash21(floor(grid)+13));
-        float drops=length(frac(grid)-.26-.48*jitter);
-        float dotSize=.23*hash21(floor(grid));
-        float mask=max(1-smoothstep(1,1.015,r),
-            step(drops,dotSize)*step(r,1.53)*step(.55,hash21(floor(grid))));
-        c=lerp(white,ink(floor(saturate(1-r)*(_FX.z*.01)+.001)),mask);
+        [branch] if(_Flight.x>0) c=perspectiveField(p,aa,tubeLight);
+        else c=classicField(p,aa);
+        if(_FX.x>0 && _Liquid.w<=0)
+        {
+            float dye;
+            float4 patch=cutSurface(p,float3x3(1,0,0,0,1,0,0,0,1),dye);
+            c=drawCut(c,patch,dye,aa);
+        }
     }
-    else if(_Liquid.w>0) c=drawLiquid(c,p,aa,tubeLight);
+    [branch] if(raised) c=drawLiquid(c,p,aa,tubeLight);
     return float4(c,1);
 }

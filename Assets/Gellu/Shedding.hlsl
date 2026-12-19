@@ -83,17 +83,26 @@ float flightScale(float travel)
     return rcp(1-z*rsqrt(1+4*z*z));
 }
 
-float4 dropsOver(float4 bg,float2 p,float aa,float3x3 rotation)
+// Invert the projection to compare a flying bead or cut with the
+// departing plane in fractions of the distance to the camera.
+float3 flyingPaint(float3 color,float scale,float4 glass)
+{
+    return 1-rcp(scale)>_Flight.w ? color : throughGlass(color,glass);
+}
+
+float4 dropsOver(float4 bg,float2 p,float aa,float3x3 rotation,float4 glass)
 {
     [loop] for(int i=0;i<6;i++)
     {
         float4 drop=_Drops[i];
         if(drop.w<0 || drop.z<=0) continue;
         float3 sphere=float3(mul(rotation,float3(drop.xy,drop.w)).xy,drop.z);
+        float scale=1;
         [branch] if(_Flight.x>0 && _Flight.y>0)
         {
             float4 free=_DropFlight[i];
-            sphere=lerp(sphere,free.xyz,saturate(_Flight.y))*flightScale(free.w);
+            scale=flightScale(free.w);
+            sphere=lerp(sphere,free.xyz,saturate(_Flight.y))*scale;
         }
         float2 v=p-sphere.xy;
         if(_Stage.w>0) sphere.z*=1-smoothstep(.015,.16,_PrintTime);
@@ -109,7 +118,8 @@ float4 dropsOver(float4 bg,float2 p,float aa,float3x3 rotation)
             float4 rest=_DropRest[i];
             float pigment=pigmentWithFlow(rest.xy,_DropFlow[i]);
             float3 baseColor=flownDye(paint(rest.z,rest.w),pigment,saturate(drop.z*6));
-            float3 color=enamel(baseColor,n,saturate(dot(n,n)),_Roll.z*.118*pigment,.093);
+            float3 color=enamel(baseColor,n,saturate(dot(n,n)),_Roll.z*.118*pigment,.093,p,scale,0);
+            color=flyingPaint(color,scale,glass);
             // The spring and radius control disappearance. Only the
             // subpixel silhouette receives fractional pixel coverage.
             bg=lerp(bg,float4(color,1),saturate(sphere.z/aa)*(1-smoothstep(-aa,aa,edge)));
@@ -118,7 +128,7 @@ float4 dropsOver(float4 bg,float2 p,float aa,float3x3 rotation)
     return bg;
 }
 
-float3 drawDrops(float3 bg,float2 p,float aa,float3x3 rotation)
+float3 drawDrops(float3 bg,float2 p,float aa,float3x3 rotation,float4 glass)
 {
-    return dropsOver(float4(bg,1),p,aa,rotation).rgb;
+    return dropsOver(float4(bg,1),p,aa,rotation,glass).rgb;
 }

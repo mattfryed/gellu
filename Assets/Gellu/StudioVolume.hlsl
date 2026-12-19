@@ -77,7 +77,7 @@ float3 studioVolume(float3 background,float2 plane,float aa)
     {
         float dye;
         float4 patch=cutSurface(plane,mul(undoRoll,rotation),dye);
-        background=drawCut(background,patch,dye,aa);
+        background=drawCut(background,patch,dye,aa,plane,clearRay);
     }
     float startZ=3.8, endZ=-3.8;
     if(abs(towardsEye.z)>.0001)
@@ -169,12 +169,12 @@ float3 studioVolume(float3 background,float2 plane,float aa)
         coating=lerp(coating,paint(donor.z,_Stage.y),budMix);
         float3 dye=flownDye(coating,pigment,lerp(data.a,.32,budMix));
         float tint=strength*pool*.105+roll*(relief.z-.42)*.17+.045*dip.w+.075*pressure.w+_Roll.z*.118*pigment+pickup.w;
-        float3 color=enamel(dye,n.xy,rim,tint,.029+aa*3.6);
+        float3 color=studioEnamel(dye,n.xy,rim,tint,.029+aa*3.6);
         color=coatLight(color,lip,mul(rotation,float3(lip.xy,0)).xy);
         color+=.014*(hash21(floor(hit.xy*315)+floor(hit.z*315)*float2(11,17))-.5);
         background=lerp(background,color,1-smoothstep(0,aa,closest));
     }
     float3x3 tilt=mul(rotation,undoRoll);
     float2 samplePoint=plane-_Player.xy+mul(tilt,float3(_Player.xy,0)).xy;
-    return drawDrops(background,samplePoint,aa,tilt);
+    return drawDrops(background,samplePoint,aa,tilt,clearRay);
 }

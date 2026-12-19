@@ -68,6 +68,16 @@ namespace Gellu
             studio.SetMotion(motion);
         }
 
+        void TestPass(Gate kind,bool offset=false)
+        {
+            StopDrag();
+            var gate=studio.TestPass(source,kind,offset);
+            motion=PreviewMotion.Drag;
+            pose=gate.pose;
+            angles.z=gate.angle;
+            paused=false;
+        }
+
         void ViewInput(Rect rect)
         {
             int id=GUIUtility.GetControlID(FocusType.Passive,rect);
@@ -228,7 +238,20 @@ namespace Gellu
             float labelWidth=EditorGUIUtility.labelWidth;
             EditorGUIUtility.labelWidth=42;
             if(flying)
-                EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(),studio.Progress,"Flight demo   \u00b7   No automatic cuts or pickups");
+            {
+                EditorGUI.ProgressBar(EditorGUILayout.GetControlRect(),studio.Progress,"Flight demo   \u00b7   Wall Hit cuts preview goop");
+                using(new EditorGUILayout.HorizontalScope())
+                {
+                    if(GUILayout.Button("Neon Pass")) TestPass(Gate.Outline);
+                    if(GUILayout.Button("Wall Pass")) TestPass(Gate.Solid);
+                    if(GUILayout.Button("Wall Hit")) TestPass(Gate.Solid,true);
+                }
+                using(new EditorGUILayout.HorizontalScope())
+                {
+                    if(GUILayout.Button("Catch Pickup")) TestPass(Gate.Pickup);
+                    if(GUILayout.Button("Miss Pickup")) TestPass(Gate.Pickup,true);
+                }
+            }
             else
             {
                 angles.x=EditorGUILayout.Slider("X",angles.x,-180,180);

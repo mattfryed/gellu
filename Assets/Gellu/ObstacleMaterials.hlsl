@@ -1,6 +1,8 @@
 // All distances here are in the authored gate's plane. The collision band
 // is the glass radius. Only scattered light extends beyond the glass.
-float4 _Neon, _Enamel, _FinishParams;
+float4 _Neon, _NeonPanels[4], _Enamel, _FinishParams;
+Texture2D _GuideMap;
+float4 _Guide; // inverse map span, distance range, animated radius, alignment
 #include "TunnelSurface.hlsl"
 #include "FinishWall.hlsl"
 
@@ -11,17 +13,33 @@ float2 gateNormal(float2 p,float d)
     return g*rsqrt(max(dot(g,g),1e-18));
 }
 
-float3 glassTube(float3 bg,float2 p,float dist,float2 radial,float pixel,float power)
+// Distances to round-ended strokes baked in the opening's local frame.
+// Grow the actual stroke, with only subpixel coverage at its boundary.
+float3 fitGuide(float3 bg,float2 q,float aa,float visible)
+{
+    float radius=_Guide.z;
+    [branch] if(radius<=0 || visible<=0) return bg;
+    float d=(1-_GuideMap.SampleLevel(sampler_Body,q*_Guide.x+.5,0).r)*_Guide.y;
+    aa=min(aa,_Guide.y-radius);
+    float coverage=saturate((radius-d+aa)/(2*aa))*saturate(radius/aa);
+    float3 gas=_Neon.rgb;
+    // Preserve the hue. Lift the lighter channels as well so a saturated
+    // primary can brighten even when one component is already at one.
+    float peak=max(gas.r,max(gas.g,gas.b));
+    float3 color=lerp(.63*gas,gas+.20*peak,_Guide.w);
+    return lerp(bg,saturate(color),coverage*visible);
+}
+
+float4 glassTube(float2 p,float dist,float2 radial,float pixel,float power,float3 gas)
 {
     float radius=_Rules.z;
     float x=dist/radius;
     float r=abs(x);
     float w=pixel/radius;
     float mask=lineAt(x,1,w);
-    float3 gas=_Neon.rgb;
     float halo=max(0,r-.73);
     float spill=.54*exp(-halo*1.4)+.122*exp(-halo*.36)+.031*exp(-halo*.105);
-    bg+=power*_Neon.w*gas*spill;
+    float4 bg=float4(power*_Neon.w*gas*spill,1);
     [branch] if(mask>0)
     {
         // Smaller luminous gas column, followed by a dark clear annulus
@@ -30,8 +48,8 @@ float3 glassTube(float3 bg,float2 p,float dist,float2 radial,float pixel,float p
         float center=lineAt(x,.22,w+.15);
         float rim=lineAt(r-.89,.083,w);
         float3 light=gas*1.12+lerp(gas,1,.94)*(.17+.73*center);
-        float3 shell=bg*.30+gas*(.19+.68*rim)*power;
-        float3 tube=lerp(shell,light*power,core);
+        float4 shell=bg*.30+float4(gas*(.19+.68*rim)*power,0);
+        float4 tube=lerp(shell,float4(light*power,0),core);
         // Two long softboxes reflected in a circular cross-section. The
         // reflection rolls over the tube as the viewing angle changes.
         float3 N=float3(radial*clamp(x,-1,1),sqrt(saturate(1-x*x)));
@@ -40,7 +58,7 @@ float3 glassTube(float3 bg,float2 p,float dist,float2 radial,float pixel,float p
         float strip=lineAt(R.y-.51+.24*R.x,.12,.09+w*1.12);
         float fresnel=rim*(.28+.72*saturate(.5+R.y));
         float shine=(.74*strip*(1-.89*core)+.42*fresnel)/(1+2*w);
-        tube+=float3(.86,.95,1)*(_FinishParams.x*shine*sqrt(power));
+        tube.rgb+=float3(.86,.95,1)*(_FinishParams.x*shine*sqrt(power));
         bg=lerp(bg,tube,mask);
     }
     return bg;
@@ -53,7 +71,7 @@ float lensStrip(float d,float width,float blur)
     return smoothstep(-blur,blur,d+width)-smoothstep(-blur,blur,d-width);
 }
 
-float3 unfocusedGlass(float3 bg,float dist,float blur,float power)
+float4 unfocusedGlass(float4 bg,float dist,float blur,float power,float3 gas)
 {
     float r=_Rules.z;
     float shell=lensStrip(dist,r,blur);
@@ -62,10 +80,9 @@ float3 unfocusedGlass(float3 bg,float dist,float blur,float power)
     float broad=sqrt(blur*blur+31*r*r);
     float halo=.38*lensStrip(dist,1.4*r,blur+.6*r)
               +.31*lensStrip(dist,3.1*r,broad)+.032*exp(-abs(dist)*.105/r);
-    float3 gas=_Neon.rgb;
     float3 glow=gas*(.31*shell+.81*core+_Neon.w*halo)
                +lerp(gas,1,.94)*(.17*core+.73*hot)+_FinishParams.x*.048*shell;
-    return bg*(1-.7*shell-.3*core)+power*glow;
+    return bg*(1-.7*shell-.3*core)+float4(power*glow,0);
 }
 
 // One glaze and lighting environment for both the slab and raised type.

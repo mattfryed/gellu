@@ -97,8 +97,8 @@ Shader "Hidden/Gellu/Title"
                 float aa=max(.002,.75*fwidth(p.y));
                 float2 local=localPoint(p,_Player);
                 float4 c=0;
-                if(all(abs(local)<3.13)) c=skinOver(c,local,float4(0,0,0,1),0,aa,0);
-                return dropsOver(c,p,aa,float3x3(1,0,0,0,1,0,0,0,1));
+                if(all(abs(local)<3.13)) c=skinOver(c,local,float4(0,0,0,1),0,aa,0,clearRay);
+                return dropsOver(c,p,aa,float3x3(1,0,0,0,1,0,0,0,1),clearRay);
             }
             ENDHLSL
         }

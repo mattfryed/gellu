@@ -1,5 +1,5 @@
 // The radius and wall units are shared with the cut plates and the print.
-float4 _TunnelParams, _TunnelShade, _TunnelColors[7];
+float4 _TunnelColors[7];
 float4 _TunnelRange; // gate spacing in world units, horizon in gate intervals
 
 float porcelainBorder(float2 local)
@@ -7,28 +7,6 @@ float porcelainBorder(float2 local)
     float radius=_Flight.x>0 ? _TunnelParams.x : .20;
     float2 v=abs(local)-aperture+radius;
     return length(max(v,0))+min(max(v.x,v.y),0)-radius;
-}
-
-// A ray in cross-section coordinates is a line between projected gates.
-// Find its exit through a flat side or the quarter cylinder at a corner.
-// a is inside the tunnel and b is on or beyond its perimeter.
-float3 wallExit(float3 a,float3 b)
-{
-    float2 ray=b.xy-a.xy;
-    float2 t=(aperture-sign(ray)*a.xy)/max(abs(ray),1e-6);
-    float u=min(1,min(t.x,t.y));
-    float2 q=a.xy+u*ray;
-    float radius=_TunnelParams.x;
-    float2 centers=aperture-radius;
-    if(all(abs(q)>centers))
-    {
-        float2 offset=a.xy-sign(q)*centers;
-        float A=max(dot(ray,ray),1e-8);
-        float B=dot(offset,ray);
-        float C=dot(offset,offset)-radius*radius;
-        u=saturate((sqrt(max(0,B*B-A*C))-B)/A);
-    }
-    return lerp(a,b,u);
 }
 
 float3 nearWall(float2 p)
@@ -66,28 +44,23 @@ float3 throughAir(float3 radiance,float3 room,float z)
     return lerp(mist,radiance,transmission(z));
 }
 
-// A rounded inside turn receives less light than the broad surfaces.
-// Measure in section coordinates so the four soft shadows run along
-// the length of the tunnel, including between widely spaced gates.
-float cornerOcclusion(float2 coord)
-{
-    float2 inset=max(0,aperture-abs(coord));
-    float width=.68+.39*_TunnelParams.x;
-    return exp(-dot(inset,inset)/(width*width));
-}
-
 float3 tunnelSurface(float3 hit,float outside,float3 room,float3 light)
 {
     float d=max(0,outside)/max(.2,_TunnelParams.z);
     float halo=exp(-.65*d), wash=exp(-.17*d);
     float vertical=hit.y/aperture.y;
     float floorLight=smoothstep(.45,1,-vertical);
-    float facing=.76+.16*smoothstep(.57,1,abs(vertical))+.12*floorLight;
+    float facing=wallFacing(vertical,floorLight);
     float3 diffuse=room*(facing+.10*wash)+.011;
     float3 radiance=lerp(diffuse,light,.30*halo+.16*wash);
     radiance+=(.055+.13*light)*halo+.026*wash;
     radiance+=room*(.15*floorLight*wash*(1-halo));
-    radiance*=1-.36*_TunnelShade.x*cornerOcclusion(hit.xy);
+    // Illuminate the actual rounded section. The divider still masks any
+    // part of the wave on the other side of a solid wall.
+    [branch] if(_PassMotion.w>0) radiance+=.68*passWave(hit.z);
+    [branch] if(_PassLight.w>0)
+        radiance+=(_PassLight.rgb+.08)*(.22*_PassLight.w*exp(-.18*hit.z*hit.z));
+    radiance*=wallVisibility(hit.xy);
     return throughAir(radiance*_TunnelParams.y,room,hit.z);
 }
 

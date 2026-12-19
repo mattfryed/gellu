@@ -302,6 +302,29 @@ namespace Gellu
             }
         }
 
+        // Snapshot the footprint before Step pulls the free fragments away.
+        // SetVectorArray copies the values, so Bind can reuse both buffers.
+        public void BindWallSplat(Material field)
+        {
+            var low=new Vector2(10,10);
+            var high=-low;
+            for(int i=0;i<count;i++)
+            {
+                ref var p=ref patches[i];
+                var axis=p.axis.sqrMagnitude>.01f ? p.axis : Vector2.up;
+                float reach=p.radius*(1.8f+1.85f*p.fleckChance);
+                bulbs[i]=new Vector4(p.center.x,p.center.y,p.radius,p.coverage);
+                shape[i]=new Vector4(axis.x,axis.y,reach,p.spin);
+                var pad=Vector2.one*(reach+2.35f*p.radius+.1f);
+                low=Vector2.Min(low,p.center-pad);
+                high=Vector2.Max(high,p.center+pad);
+            }
+            field.SetVector("_WallBounds",new Vector4(low.x,low.y,high.x,high.y));
+            field.SetInt("_WallPoolCount",count);
+            field.SetVectorArray("_WallPools",bulbs);
+            field.SetVectorArray("_WallJets",shape);
+        }
+
         internal void Bind(Material field,InnerFlow flow)
         {
             field.SetInt("_PatchCount",count);

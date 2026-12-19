@@ -2,6 +2,55 @@ using UnityEngine;
 
 namespace Gellu
 {
+    // The outgoing gate owns one pickup. Keep its source in the gate frame
+    // and its destination on a particular sample of the moving skin.
+    public struct PickupCrossing
+    {
+        int cell;
+        Vector2 origin;
+        float units, tier;
+
+        public int Capture(Goop skin,Target gate,int cut,bool preview=false)
+        {
+            this=default;
+            int amount=gate.kind==Gate.Pickup ? 17 :
+                gate.kind==Gate.Outline || gate.kind==Gate.Echo ? 6 : 0;
+            if(amount==0) return 0;
+            origin=gate.center;
+            if(!skin.TouchingPickup || (amount==6 && (cut>0 || skin.Fit<=.999f)))
+            {
+                units=-amount;
+                return 0;
+            }
+            units=amount;
+            cell=skin.PickupCell;
+            tier=skin.Score+amount>100 ? Mathf.Floor(skin.VisiblePaint)+1 : 0;
+            if(preview) skin.pickups.Add(cell,units,tier);
+            return amount;
+        }
+
+        public void Bind(Material field,Goop skin,float elapsed,Vector4 player)
+        {
+            if(units>0 && elapsed<.45f)
+            {
+                if(skin.TrySurfacePoint(cell,out var contact,out _))
+                {
+                    // A grazing catch can be .19 units from the nearest cell.
+                    // Start at the blob's exact center, then pull onto that cell.
+                    if(elapsed<.045f)
+                    {
+                        var gap=origin-(Vector2)player;
+                        var start=new Vector2(gap.x*player.z+gap.y*player.w,gap.y*player.z-gap.x*player.w);
+                        contact=Vector2.Lerp(start,contact,Mathf.SmoothStep(0,1,elapsed/.045f));
+                    }
+                    field.SetVector("_Intake",new Vector4(contact.x,contact.y,tier,0));
+                }
+                else units=0;
+            }
+            field.SetVector("_Crossing",new Vector4(origin.x,origin.y,units,elapsed));
+        }
+    }
+
     // Keep the pressure and the wet bead on the receiving cell while the
     // player moves. The score and the amount of paint in the coat live in Goop.
     public sealed class PickupMotion

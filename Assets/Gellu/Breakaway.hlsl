@@ -77,6 +77,12 @@ float foldedDepth(float2 uv,float radius,float4 deposit,float age)
     return max(0,surface-bands*face*pull);
 }
 
+float cutScale()
+{
+    float travel=max(0,_Tear.x-.14)*_Tear.y;
+    return flightScale(travel*(1.9+5.2*travel));
+}
+
 // The cut starts in the exact footprint of the lost material. Morph the
 // distance field into moving pools. Only silhouette coverage is antialiased.
 float4 cutSurface(float2 p,float3x3 rotation,out float dye)
@@ -88,8 +94,7 @@ float4 cutSurface(float2 p,float3x3 rotation,out float dye)
     // Connected pools share a depth so their original attraction and
     // coalescence still meet. Enlarge the cull box about the lens axis,
     // including off-center cuts whose projected centers move outward.
-    float travel=max(0,age-.14)*_Tear.y;
-    float scale=flightScale(travel*(1.9+5.2*travel));
+    float scale=cutScale();
     float2 mark=-localPoint(0,_Mark);
     if(any(abs(q)>_Tear.z*scale+abs(mark)*(scale-1))) return patch;
     [loop] for(int i=0;i<(int)_PatchCount;i++)
@@ -197,15 +202,16 @@ float4 cutSurface(float2 p,float3x3 rotation,out float dye)
     return patch;
 }
 
-float3 drawCut(float3 bg,float4 patch,float dye,float aa)
+float3 drawCut(float3 bg,float4 patch,float dye,float aa,float2 p,float4 glass)
 {
     [branch] if(patch.w<aa)
     {
         float2 n=patch.xy;
         n*=rsqrt(max(1,dot(n,n)));
         float rim=lerp(exp(min(0,patch.w)*39),saturate(dot(n,n)),_Tear.y);
-        float3 c=enamel(tornDye(patch.z,_FX.y,dye),n,rim,_Roll.z*.118*dye,.062);
-        bg=lerp(bg,c,1-smoothstep(-aa,aa,patch.w));
+        float scale=cutScale();
+        float3 c=enamel(tornDye(patch.z,_FX.y,dye),n,rim,_Roll.z*.118*dye,.062,p,scale,0);
+        bg=lerp(bg,flyingPaint(c,scale,glass),1-smoothstep(-aa,aa,patch.w));
     }
     return bg;
 }

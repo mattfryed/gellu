@@ -272,16 +272,33 @@ MonoBehaviour:
   fieldShader: {fileID: 4800000, guid: f938088ba85142289719d4a49b52e9cd, type: 3}
   input:
     swapButtons: 0
-    reverseVertical: 0
+    reverseVertical: 1
     reverseHorizontal: 0
-    deadZone: 65
-    smoothing: 0.065
-    response: 1.15
-    speed: 8
-    degreesPerSecond: 320
-    maxRate: 1600
+    deadZone: 15
+    smoothing: 0.045
+    response: 1.35
+    speed: 9
+    maxRate: 900
+    holdSeconds: 0.18
+    rotationGain: 1.5
+    snapDegrees: 3
+    degreesPerSecond: 340
     releaseDelay: 0.13
     keyboardPreview: 1
+  highScores:
+    enableHighScores: 1
+    leaderboardSize: 10
+    initialsLength: 3
+    initialsTimeout: 20
+    resultsTimeout: 15
+    enableAttractMode: 1
+    titleDuration: 12
+    showcaseDuration: 6
+    leaderboardDuration: 10
+    enableEventBoard: 0
+    eventName: EVENT
+    fixedEventSeed: 0
+    saveSplatImages: 1
   showPose: 1
   flightCamera:
     perspective: 1
@@ -294,6 +311,8 @@ MonoBehaviour:
     cornerRadius: 0.63
     cornerShadow: 1
     brightness: 1
+    bodyReflection: 1.411
+    bodyGloss: 1
     glowWidth: 1
     wallBounce: 1.405
     jointShadow: 0.241
@@ -311,6 +330,15 @@ MonoBehaviour:
     - {r: 0.5647059, g: 0.38431373, b: 0.8901961, a: 1}
   obstacleMaterials:
     neonColor: {r: 1, g: 0.21960784, b: 0.38039216, a: 1}
+    neonSectionColors:
+    - {r: 0.11764706, g: 0.9490196, b: 1, a: 1}
+    - {r: 1, g: 0.77254903, b: 0.17254902, a: 1}
+    - {r: 0.654902, g: 0.39607844, b: 1, a: 1}
+    - {r: 0.26666668, g: 1, b: 0.6745098, a: 1}
+    - {r: 1, g: 0.40392157, b: 0.18431373, a: 1}
+    - {r: 0.31764707, g: 0.5411765, b: 1, a: 1}
+    - {r: 1, g: 0.2627451, b: 0.85882354, a: 1}
+    - {r: 0.7647059, g: 1, b: 0.30588236, a: 1}
     glow: 1
     glassReflection: 1
     porcelainColor: {r: 1, g: 0.9647059, b: 0.9019608, a: 1}
@@ -324,6 +352,9 @@ MonoBehaviour:
     colorSwirl: 2
     iridescence: 1
     foregroundBlur: 1
+    discharge: 1
+    passRebound: 1
+    tunnelWave: 1
   finishLight: {fileID: 1507616543}
   finishLightRadius: 1.15
   finishLightFill: 0.26

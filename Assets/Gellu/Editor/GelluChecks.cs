@@ -35,6 +35,7 @@ namespace Gellu
         public static void Validate()
         {
             Run();
+            SplatChecks.Run();
             var shader=AssetDatabase.LoadAssetAtPath<Shader>("Assets/Gellu/Field.shader");
             Check(shader && !ShaderUtil.ShaderHasError(shader),"Field shader has errors");
             CheckTitle();
@@ -165,6 +166,7 @@ namespace Gellu
                 UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(obj,scene);
                 CheckFinishLight(shader,scene);
                 var game=obj.GetComponent<GelluGame>();
+                SplatChecks.CheckSignature(game);
                 var list=new PresetList();
                 int slot=list.Add("First",GelluPresets.Capture(game,true));
                 game.bodyShape.legs.overallLength=1.3f;
@@ -328,6 +330,21 @@ namespace Gellu
                     Draw(dt:0);
                     Check(!studio.Printing && studio.CanPlacePickup && studio.Progress==progress &&
                         studio.Position==point,"Back did not restore the live preview");
+                    studio.SetView(PreviewView.Perspective);
+                    foreach(var kind in new[]{Gate.Outline,Gate.Solid,Gate.Pickup})
+                    {
+                        var target=studio.TestPass(game,kind);
+                        var angle=Vector3.forward*target.angle;
+                        float before=studio.Score;
+                        Draw(angle,0);
+                        Check(studio.Position==target.center && studio.Progress>.5f,"Pass replay missed its approach");
+                        for(int i=0;i<10;i++) Draw(angle);
+                        Check(studio.Progress<.1f && studio.Score==before,"Pass replay changed the score or missed contact");
+                    }
+                    studio.ResetGoop();
+                    var hit=studio.TestPass(game,Gate.Solid,true);
+                    for(int i=0;i<10;i++) Draw(Vector3.forward*hit.angle);
+                    Check(studio.CutActive && studio.Score<game.startingGoop,"Wall hit replay did not leave paint");
                     studio.SetView(PreviewView.Body);
                     Draw(dt:0);
                     Check(studio.Position==Vector2.zero,"Body view kept the flight offset");
@@ -562,6 +579,69 @@ namespace Gellu
             Check(field.GetVector("_Rules")==rules,"Obstacle materials changed the cutting bands");
         }
 
+        static void CheckGuidance(Material field)
+        {
+            var colors=new ObstacleMaterials();
+            var route=Course.Create(37);
+            var seen=new System.Collections.Generic.HashSet<Vector4>();
+            Vector4 ColorAt(int i)
+            {
+                colors.Bind(field,i,37,route);
+                return field.GetVector("_Neon");
+            }
+            var previous=ColorAt(0);
+            seen.Add(previous);
+            for(int i=1;i<route.Length;i++)
+            {
+                var next=field.GetVectorArray("_NeonPanels")[0];
+                var current=ColorAt(i);
+                Check(current==next && field.GetVectorArray("_NeonPanels")[3]==previous,
+                      "A neon changed color between distant, active and passing slots");
+                if(route[i-1].kind==Gate.Solid)
+                    Check(seen.Add(current),"Default neon repeated across sections");
+                else Check(current==previous,"A non-solid gate changed the section color");
+                previous=current;
+            }
+            var lens=new FlightCamera();
+            var contact=CleanPass.Sample(route[3],0,false,true,lens);
+            colors.Bind(field,3,37,route,contact);
+            var pulse=field.GetVector("_PassLight");
+            Check(pulse==field.GetVectorArray("_NeonPanels")[3] && pulse!=field.GetVector("_Neon"),
+                "Flash borrowed the new section's neon");
+            colors.discharge=colors.passRebound=colors.tunnelWave=0;
+            colors.Bind(field,3,37,route,CleanPass.Sample(route[3],.16f,false,true,lens));
+            var motion=field.GetVector("_PassMotion");
+            Check(field.GetVector("_PassLight").w==0 && motion.x==0 && motion.y==0 && motion.w==0,
+                "Pass feedback controls did not switch off");
+            colors.neonSectionColors=Array.Empty<Color>();
+            Check(ColorAt(1)==ColorAt(8),"Empty section list lost the opening neon");
+
+            using var canvas=new LiquidCanvas(field);
+            var shape=new Silhouette();
+            var target=route[0];
+            Vector4 Bind(float t,bool aligned=false,float practice=-1)
+            {
+                FlightPath.BindGate(field,shape,target,t,1);
+                canvas.BindGuide(shape,target,t,aligned,practice);
+                return field.GetVector("_Guide");
+            }
+            float full=Bind(.5f).z;
+            var map=(Texture2D)field.GetTexture("_GuideMap");
+            uint revision=map.updateCount;
+            Check(full>0 && Bind(0).z==0 && Bind(1).z==0,"Guide must start and finish at zero width");
+            Check(Bind(.025f).z>0 && Bind(.025f).z<full && Bind(.98f).z>0 && Bind(.98f).z<full,
+                  "Guide skipped the opening or closing stroke animation");
+            Check(Bind(1,false,1).z==full && Bind(.5f,true).w==1 && Bind(.5f).w==0,
+                  "Stationary or aligned guide lost its feedback");
+            target.angle=57;
+            target.center=Vector2.one;
+            Bind(.5f);
+            Check(map.updateCount==revision,"Moving or rotating the guide rebuilt its local contour");
+            target.clearance+=.03f;
+            Bind(.5f);
+            Check(map.updateCount!=revision,"Guide did not follow a clearance edit");
+        }
+
         static void CheckPlaneCrossing(Material field)
         {
             var route=Course.Create(37);
@@ -615,7 +695,18 @@ namespace Gellu
             var turn=field.GetVectorArray("_GateFrames");
             Check(turn.Length>=6 && field.GetVector("_TunnelRange").y==6,"Missing sections on a long turn");
             Bind(pickups+1,0);
+            Check(Departing()==(int)Gate.Pickup && field.GetVector("_ExitFrame")==turn[0] &&
+                  field.GetVectorArray("_Panels")[3].w==0,"Pickup lost its plane at contact");
             Check(turn[5]==field.GetVectorArray("_GateFrames")[4],"Tunnel bend changed at a pickup");
+
+            var skin=new Goop();
+            var catchPoint=new PickupCrossing();
+            var center=route[pickups].center;
+            skin.Evaluate(new Silhouette(Pose.Spread),center+Vector2.right*.1f,90,route[pickups]);
+            Check(catchPoint.Capture(skin,route[pickups],0)==17,"Missing rotated pickup");
+            catchPoint.Bind(field,skin,0,new Vector4(center.x+.1f,center.y,0,1));
+            Check(Vector2.Distance((Vector2)field.GetVector("_Intake"),Vector2.up*.1f)<.0001f,
+                "Pickup jumped from the center of its plane at contact");
 
             // Inverse magnification is linear in track distance, even when
             // the times to the next two gates differ or the camera banks.
@@ -649,7 +740,7 @@ namespace Gellu
         {
             var lights=new TunnelLighting {
                 cornerRadius=2,brightness=.75f,glowWidth=1.25f,cycleSeconds=5,distanceFog=.375f,
-                cornerShadow=.5f,wallBounce=1.25f,jointShadow=.625f,neonSpill=.875f,bodyReflection=.5f
+                cornerShadow=.5f,wallBounce=1.25f,jointShadow=.625f,neonSpill=.875f,bodyReflection=.5f,bodyGloss=1.5f
             };
             var route=Course.Create(37);
             int wall=Array.FindIndex(route,g=>g.kind==Gate.Solid);
@@ -667,8 +758,8 @@ namespace Gellu
             var near=At(wall,0);
             Vector4 Body() => field.GetVector("_TunnelBody");
             Vector4 Rim() => field.GetVector("_TunnelRim");
-            Check((Vector3)Body()==(Vector3)near[0] && Mathf.Approximately(Body().w,.65f*.375f),
-                  "Gellu missed the current room or its light intensity");
+            Check((Vector3)Body()==(Vector3)near[0] && Body().w==.5f && Rim().w==1.5f,
+                  "Gellu missed the current room or the separate surface controls");
             lights.Bind(field,route,wall,Gate.Solid,37,0,1);
             var front=Body();
             var edge=Rim();
@@ -702,6 +793,14 @@ namespace Gellu
                 "Practice ignored a one-color tunnel palette");
             Check((Vector3)Body()==(Vector3)tint && (Vector3)Rim()==(Vector3)tint,
                   "Practice lost the reflected swatch");
+            lights.bodyGloss=0;
+            lights.Bind(field,null,0,Gate.Outline,37,0);
+            Check(Body().w==.5f && Rim().w==0 && (Vector3)Body()==(Vector3)tint,
+                  "Disabling the wet highlights changed the diffuse light");
+            lights.brightness=0;
+            lights.Bind(field,null,0,Gate.Outline,37,0);
+            Check(Body().w==.5f && field.GetVector("_TunnelParams").y==0,
+                  "Dimming the walls switched Gellu back to studio lighting");
             lights.bodyReflection=0;
             lights.Bind(field,null,0,Gate.Outline,37,0);
             Check(Body().w==0 && field.GetVectorArray("_TunnelColors")[0]==practice[0],
@@ -779,6 +878,7 @@ namespace Gellu
                 Check(field.FindPass("Density")==1 && field.HasProperty("_MainTex"),"Missing liquid filter pass or source");
                 Check(field.FindPass("PrintHeight")==2,"Missing game print height pass");
                 CheckObstacleMaterials(field);
+                CheckGuidance(field);
                 CheckPlaneCrossing(field);
                 CheckTunnel(field);
                 CheckFinalPrint(field);
@@ -899,7 +999,11 @@ namespace Gellu
             {
                 int lost=goop.Evaluate(rig,default,0,gate,true,canvas.cells);
                 canvas.RecordCut();
+                goop.Fragments.BindWallSplat(field);
+                var pool=field.GetVectorArray("_WallPools")[0];
                 canvas.Draw(goop,rig,flow,.06f,true);
+                Check(field.GetInt("_WallPoolCount")>0 && pool.z>0 && field.GetVectorArray("_WallPools")[0]==pool,
+                    "Porcelain lost its paint as the fragments moved");
                 var exchange=field.GetVector("_Exchange");
                 var map=field.GetTexture("_PressureMap") as Texture2D;
                 Check(map && exchange.x>0 && exchange.y==flow.cutWave && exchange.z==flow.regrowthPull &&
@@ -1350,8 +1454,59 @@ namespace Gellu
             }
         }
 
+        static void CheckPickupCrossing()
+        {
+            var rig=new Silhouette(Pose.Spread);
+            var skin=new Goop();
+            skin.Reset(100);
+            var pickup=new PickupCrossing();
+            var gate=new Target(Gate.Pickup,Pose.Spread,0,0,0,.32f,2);
+            skin.Evaluate(rig,default,0,gate);
+            Check(pickup.Capture(skin,gate,0)==17,"Centered pickup did not attach");
+            skin.Evaluate(rig,Vector2.right*5,0,gate);
+            Check(pickup.Capture(skin,gate,0)==0,"Missed pickup attached to the player");
+            foreach(var kind in new[]{Gate.Outline,Gate.Echo,Gate.Solid})
+            {
+                gate.kind=kind;
+                skin.Evaluate(rig,default,0,gate);
+                Check(pickup.Capture(skin,gate,0)==(kind==Gate.Solid ? 0 : 6),"Wrong bonus pickup");
+                Check(pickup.Capture(skin,gate,1)==0,"A cut awarded a bonus pickup");
+            }
+            Check(skin.Score==100,"Recording pickup feedback changed the score");
+        }
+
+        static void CheckCleanPass()
+        {
+            var rig=new Silhouette();
+            var paint=new Goop();
+            paint.Reset(100);
+            var gate=new Target(Gate.Outline,Pose.Spread,0,0,0,.32f,3);
+            foreach(Gate kind in Enum.GetValues(typeof(Gate)))
+            {
+                gate.kind=kind;
+                paint.Evaluate(rig,default,0,gate);
+                Check(CleanPass.Qualifies(kind,paint.Aligned)==(kind<Gate.Pickup),"Unexpected clean pass gate");
+            }
+            gate.kind=Gate.Outline;
+            Check(paint.Evaluate(rig,Vector2.right*5,0,gate)==0 && !CleanPass.Qualifies(gate.kind,paint.Aligned),
+                "Flying around the glass counted as going through it");
+            Check(paint.Evaluate(rig,Vector2.right*.55f,0,gate,true)>0 && !CleanPass.Qualifies(gate.kind,paint.Aligned),
+                "Clipped glass triggered a clean pass");
+            var lens=new FlightCamera();
+            CleanPass At(float seconds) => CleanPass.Sample(gate,seconds,false,true,lens);
+            var approach=CleanPass.Sample(gate,gate.seconds-.02f,true,false,lens);
+            Check(approach.core<0 && approach.flash==0 && approach.wave==0,"Reward lit before contact");
+            Check(At(0).flash==1 && At(.065f).core>At(.065f).tips && At(.175f).core<0,"Missing delayed elastic response");
+            Check(At(.065f).wave==0 && At(.2f).wave>0 && At(.4f).depth>At(.2f).depth && At(.31f).flash==0,
+                "Discharge and traveling light are out of sequence");
+            Check(At(.6f).Equals(default(CleanPass)) && CleanPass.Sample(gate,.1f,false,false,lens).Equals(default(CleanPass)),
+                "Feedback leaked into a later gate or a miss");
+        }
+
         public static void Run()
         {
+            CheckPickupCrossing();
+            CheckCleanPass();
             CheckFlightMotion();
             CheckShape();
             CheckProportions();
@@ -1383,8 +1538,11 @@ namespace Gellu
                 foreach(float a in new[]{-180f,0f,35f,90f,270f})
                 {
                     var t=new Target(Gate.Solid,pose,2,-1,a,.03f,3);
-                    Check(g.Evaluate(body,t.center,a,t)==0 && g.Fit==1,"Matching silhouette clipped");
+                    Check(g.Evaluate(body,t.center,a,t)==0 && g.Fit==1 && g.Aligned,"Matching silhouette clipped");
                     Check(g.Evaluate(body,t.center,a+360,t)==0,"Wrapping angle clipped");
+                    t.kind=Gate.Outline;
+                    Check(g.Evaluate(body,t.center,a,t)>0 && g.Fit==1 && !g.Aligned,
+                          "The guide brightened while touching the inside of a tube");
                 }
             }
             var wall=new Target(Gate.Solid,Pose.Spread,0,0,0,.16f,2);
@@ -1439,17 +1597,74 @@ namespace Gellu
                 Check(run.Length==40 && Mathf.Abs(duration-88.65f)<.01f,"Course length "+duration);
             }
 
+            CheckTiltInput();
+        }
+
+        static void CheckTiltInput()
+        {
+            const float dt=1f/60;
             var input=new TiltInput();
-            for(int i=0;i<60;i++) input.Calibrate(Vector2.up*2,1f/60,i==0);
+            float angle=0;
+            void Frame(float dx=0,bool held=false,bool pressed=false,bool chord=false)
+            {
+                input.Sample(new Vector2(dx,2),dt,angle,held,pressed,chord);
+                angle+=input.Spin;
+            }
+
+            for(int i=0;i<60;i++) input.Calibrate(Vector2.up*2,dt,i==0);
             Check((input.Neutral-Vector2.up*120).magnitude<1,"Neutral sample");
-            input.Sample(Vector2.up*2,1f/60,false,false,false);
+            Frame();
             Check(input.Move.sqrMagnitude==0,"Rest drift");
-            input.Sample(Vector2.right*20,1f/60,true,false,false);
-            Check(input.Spin<0 && input.Move.sqrMagnitude==0,"Turn lock");
-            input.Sample(Vector2.right*20,1f/60,false,true,false);
-            Check(input.Cycle && input.Move.sqrMagnitude==0,"Button release movement");
-            for(int i=0;i<30;i++) input.Sample(Vector2.right*20,1f/60,false,false,false);
+            for(int i=0;i<10;i++)
+            {
+                Frame(0,true,i==0);
+                Check(!input.Cycle && !input.Turning,"Tap acted before release");
+            }
+            Frame();
+            Check(input.Cycle,"Short tap missed");
+            Frame();
+            Check(!input.Cycle,"Tap repeated");
+            Frame(pressed:true);
+            Check(input.Cycle,"Tap within one frame missed");
+
+            // A steady 37.5 degree roll sends about 1056 counts/s in 10 ms USB reports.
+            int sent=0;
+            for(int i=1;i<=60;i++)
+            {
+                int total=(i*100/60)*1056/100;
+                Frame(total-sent,true,i==1);
+                sent=total;
+                if(i>=13) Check(input.Turning && !input.Cycle && input.Move.sqrMagnitude==0,"Turn lock");
+                if(i>=40) Check(Mathf.Abs(angle+75)<.01f,"Steady tilt drifted off the gate angle");
+            }
+            for(int i=0;i<32;i++)
+            {
+                Frame(18);
+                Check(!input.Cycle && !input.Turning && input.Spin==0,"Release lost the pose or angle");
+                if(i<7) Check(input.Move.sqrMagnitude==0,"Recentering moved Gellu");
+            }
             Check(input.Move.x>0,"Translation did not resume");
+            for(int i=0;i<60;i++) Frame(0,true,i==0);
+            Check(Mathf.Abs(angle)<.01f,"Holding at neutral did not return upright");
+
+            input.Clear();
+            for(int i=0;i<20;i++) Frame(0,true);
+            Check(!input.Turning,"Held button carried through calibration");
+            Frame();
+            Check(!input.Cycle,"Stale release changed pose");
+            Frame(0,true,true);
+            Frame(0,true,true,true);
+            Check(input.Both && !input.Cycle && !input.Turning,"Both-button command lost");
+            Frame(0,true);
+            Frame();
+            Check(!input.Cycle && !input.Turning,"Staggered chord release changed pose");
+
+            // A small, steady off-axis tilt should stay continuous between snaps.
+            input.Clear();
+            input.reverseHorizontal=true;
+            input.rotationGain=1.5f;
+            for(int i=0;i<60;i++) Frame(7,true,i==0);
+            Check(Mathf.Abs(angle-21.6f)<.2f,"Reverse roll and gain");
         }
     }
 }

@@ -101,11 +101,11 @@ namespace Gellu
         }
 
         public void Bind(Material field,FlightCamera lens,float height,Target[] course,
-                         int index,float progress,float bendStrength,int startIndex=0)
+                         int index,float progress,float bendStrength,int startIndex=0,bool orthographic=false)
         {
             float remaining=1-progress;
             float distance=lens.Distance(height);
-            float travel=Mathf.Clamp01(progress*lens.GateSpacing/distance);
+            float travel=orthographic ? .88f*progress : Mathf.Clamp01(progress*lens.GateSpacing/distance);
             // Keep the light at the next wall in view even on long runs of
             // pickups. When its geometry enters the list it uses this exact
             // projection. Practice has an open, softly lit vanishing point.
@@ -134,7 +134,7 @@ namespace Gellu
             for(int i=0;i<holes.Length;i++)
             {
                 int j=i==Ahead ? previous : index+1+i;
-                if(course==null || j<0 || j>=course.Length || (i==Ahead && course[j].kind>=Gate.Pickup))
+                if(course==null || j<0 || j>=course.Length || (i==Ahead && course[j].kind==Gate.Finish))
                 {
                     rules[i]=new Vector4(-1,0,0,0);
                     continue;
@@ -148,12 +148,14 @@ namespace Gellu
                     if(gate.kind==Gate.Solid)
                         rules[i].w=WallExpansion(progress*course[index].seconds,progress,travel);
                     var curve=Curve(course,index,remaining,-progress)*bendStrength;
-                    exitFrame=Project(lens,height,-progress,curve,motion.Offset,motion.Bank);
+                    exitFrame=orthographic ? new Vector4(curve.x,curve.y,1-travel,0) :
+                        Project(lens,height,-progress,curve,motion.Offset,motion.Bank);
                 }
             }
             field.SetVector(ExitFrame,exitFrame);
             // A stationary target stays in focus indefinitely, with its fit guide.
-            field.SetVector("_Flight",new Vector4(1/distance,lens.dropletDepth,remaining,course==null ? -1 : travel));
+            field.SetVector("_Flight",new Vector4(orthographic ? 0 : 1/distance,orthographic ? 0 : lens.dropletDepth,
+                remaining,course==null ? -1 : travel));
             field.SetVectorArray("_GateFrames",frames);
             field.SetVectorArray("_Portals",holes);
             field.SetVectorArray("_Panels",rules);

@@ -10,6 +10,8 @@ namespace Gellu
     {
         readonly PresetControls shapes=new PresetControls(true,"Original","Compact","Long-limbed");
         readonly PresetControls liquids=new PresetControls(false,"Original");
+        SplatScores scores;
+        string scoreStatus;
 
         // Keep the geometry studies out of the player. Selecting a preset
         // replaces only proportions and leaves the user's liquid settings alone.
@@ -51,6 +53,7 @@ namespace Gellu
                     EditorGUILayout.PropertyField(field); // Script
                 var game=(GelluGame)target;
                 if(!serializedObject.isEditingMultipleObjects) DrawPreview(game);
+                DrawHighScores(game);
                 using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
                 {
                     var lens=serializedObject.FindProperty(nameof(game.flightCamera));
@@ -83,7 +86,8 @@ namespace Gellu
                 EditorGUILayout.Space();
                 while(field.NextVisible(false))
                 {
-                    if(field.name==nameof(game.flightCamera) || field.name==nameof(game.obstacleMaterials) ||
+                    if(field.name==nameof(game.highScores) || field.name==nameof(game.flightCamera) ||
+                       field.name==nameof(game.obstacleMaterials) ||
                        field.name==nameof(game.tunnelLighting) ||
                        field.name==nameof(game.finishLight) || field.name==nameof(game.finishLightRadius) ||
                        field.name==nameof(game.finishLightFill) ||
@@ -96,6 +100,58 @@ namespace Gellu
                 }
             }
             serializedObject.ApplyModifiedProperties();
+        }
+
+        void DrawHighScores(GelluGame game)
+        {
+            using var box=new EditorGUILayout.VerticalScope(EditorStyles.helpBox);
+            var settings=serializedObject.FindProperty(nameof(game.highScores));
+            EditorGUILayout.PropertyField(settings,true);
+            if(!settings.isExpanded || serializedObject.isEditingMultipleObjects) return;
+            if(game.startingGoop!=100)
+                EditorGUILayout.HelpBox("Only courses starting with 100 goop can set a high score.",MessageType.Info);
+
+            if(GUILayout.Button("Preview Splat Gallery")) SplatGalleryWindow.Open(game,false);
+            if(GUILayout.Button(new GUIContent("Generate Sample Scores","Show temporary splats in the preview. Saved scores stay untouched.")))
+                SplatGalleryWindow.Open(game,true);
+
+            scores??=new SplatScores();
+            EditorGUILayout.Space(3);
+            EditorGUILayout.LabelField("Saved scores",EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(scores.Root,EditorStyles.wordWrappedMiniLabel);
+            BoardActions(game,"");
+            string key=game.highScores.EventKey;
+            if(!string.IsNullOrEmpty(key)) BoardActions(game,key);
+            if(!string.IsNullOrEmpty(scores.Error)) EditorGUILayout.HelpBox(scores.Error,MessageType.Warning);
+            else if(!string.IsNullOrEmpty(scoreStatus)) EditorGUILayout.LabelField(scoreStatus,EditorStyles.wordWrappedMiniLabel);
+        }
+
+        void BoardActions(GelluGame game,string key)
+        {
+            bool all=key.Length==0;
+            string label=all ? "All Time" : "Event";
+            string board=all ? label : $"Event / {key}";
+            if(!all) EditorGUILayout.LabelField(board,EditorStyles.miniBoldLabel);
+            using var row=new EditorGUILayout.HorizontalScope();
+            if(GUILayout.Button($"Export {label} CSV"))
+            {
+                string path=EditorUtility.SaveFilePanel($"Export {board}","","Gellu-"+(all ? "All-Time" : "Event"),"csv");
+                if(path.Length==0) return;
+                scores.Reload();
+                scoreStatus=scores.Export(path,key) ? "Exported to "+path : null;
+            }
+            if(GUILayout.Button($"Clear {label}") &&
+                EditorUtility.DisplayDialog("Clear saved scores?",
+                    $"Remove every saved splat from {board}? Other boards will stay intact. This cannot be undone.",
+                    $"Clear {label}","Cancel"))
+            {
+                scores.Reload();
+                scoreStatus=null;
+                if(!scores.Clear(key)) return;
+                scoreStatus=$"Cleared {board}.";
+                if(Application.isPlaying) game.ReloadScores();
+                SplatGalleryWindow.RefreshSaved();
+            }
         }
 
         void DrawFinishLight(GelluGame game)

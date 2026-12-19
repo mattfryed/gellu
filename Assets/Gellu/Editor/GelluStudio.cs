@@ -24,8 +24,10 @@ namespace Gellu
         PreviewMotion travel;
         PreviewView mode;
         Target[] course;
-        int courseSeed, gateIndex, firstBend;
+        int courseSeed, gateIndex, firstBend, startIndex;
         float gateTime, fitTimer, lightTime;
+        bool clean, testImpact, wallPaint;
+        PickupCrossing pickup;
         Vector2 drag;
         float travelTime;
         float printTime;
@@ -61,6 +63,8 @@ namespace Gellu
             // Returning to the smaller body frame recenters the figure.
             if(next==PreviewView.Body && mode!=next)
             {
+                ClearCrossing();
+                fitTimer=0;
                 Position=drag=default;
                 travelTime=0;
                 bodyMotion.Reset();
@@ -129,6 +133,8 @@ namespace Gellu
         {
             paint.Reset(startingGoop);
             motion.Reset();
+            ClearCrossing();
+            fitTimer=0;
             regrowing=false;
             dirty=true;
             if(Printing) TestSplat();
@@ -156,7 +162,21 @@ namespace Gellu
             CanPlacePickup=false;
         }
 
-        internal void EndSplat() => Printing=capturePrint=false;
+        internal void SignSample(GelluGame game,SplatSignature signature,string initials)
+        {
+            // The gallery's private studio skips the flight. Bind the last
+            // gate so the score tubes have the same width and gas as in play.
+            EnsureCourse(game.seed);
+            gateIndex=course.Length-1;
+            FlightPath.BindGate(material,opening,course[gateIndex],1,game.bendStrength);
+            signature.Bind(material,SplatInitials.Settled(initials),Score,game);
+        }
+
+        internal void EndSplat()
+        {
+            Printing=capturePrint=false;
+            material.SetVector("_Signing",Vector4.zero);
+        }
 
         // Match the last rendered frame's UV and localPoint transforms. A
         // tilted volume needs a depth hit, so use the toolbar in that view.
@@ -173,6 +193,7 @@ namespace Gellu
 
         internal void Cut()
         {
+            wallPaint=false;
             // Replay with the layers added before the original test cut.
             if(CutActive) paint.Reset(cutScore);
             cutScore=paint.Score;
@@ -196,25 +217,81 @@ namespace Gellu
             regrowing=true;
         }
 
-        void BindCourse(GelluGame game,float dt,float size,float angle,Vector2 movement,bool refresh)
+        void EnsureCourse(int seed)
         {
             // Start at a bend for immediate comparison. A zero seed uses a
             // repeatable demo route without touching the actual game's seed.
-            if(course==null || courseSeed!=game.seed)
-            {
-                courseSeed=game.seed;
-                course=Course.Create(courseSeed==0 ? 1 : courseSeed);
-                firstBend=Mathf.Max(0,System.Array.FindIndex(course,g=>g.bend!=Vector2.zero));
-                gateIndex=firstBend;
-                gateTime=fitTimer=lightTime=0;
-                path.Reset();
-            }
+            if(course!=null && courseSeed==seed) return;
+            courseSeed=seed;
+            course=Course.Create(courseSeed==0 ? 1 : courseSeed);
+            firstBend=Mathf.Max(0,System.Array.FindIndex(course,g=>g.bend!=Vector2.zero));
+            gateIndex=startIndex=firstBend;
+            gateTime=fitTimer=lightTime=0;
+            ClearCrossing();
+            path.Reset();
+        }
+
+        void ClearCrossing()
+        {
+            clean=testImpact=wallPaint=false;
+            pickup=default;
+        }
+
+        // Start just before contact. The normal crossing test still decides
+        // success, so dragging away during the approach also previews a miss.
+        internal Target TestPass(GelluGame game,Gate kind,bool offset=false)
+        {
+            EnsureCourse(game.seed);
+            gateIndex=startIndex=System.Array.FindIndex(course,g=>g.kind==kind);
+            var gate=course[gateIndex];
+            gateTime=Mathf.Max(0,gate.seconds-.45f);
+            fitTimer=0;
+            ClearCrossing();
+            testImpact=offset && kind==Gate.Solid;
+            if(testImpact && CutActive) paint.Reset(cutScore);
+            path.Reset();
+            bodyMotion.Reset();
+            SetMotion(PreviewMotion.Drag);
+            drag=default;
+            Position=gate.center+(offset ? Vector2.right*(testImpact ? .68f : 2.65f) : Vector2.zero);
+            Switch(gate.pose,0);
+            return gate;
+        }
+
+        void BindCourse(GelluGame game,float dt,float size,float angle,Vector2 movement,bool refresh)
+        {
+            EnsureCourse(game.seed);
             gateTime+=dt;
             lightTime+=dt;
             while(gateTime>=course[gateIndex].seconds)
             {
-                gateTime-=course[gateIndex].seconds;
-                if(++gateIndex==course.Length) gateIndex=firstBend;
+                // Only the explicit Wall Hit test cuts the preview skin.
+                // Normal flight previews feedback without changing the score.
+                var passed=course[gateIndex];
+                bool impact=testImpact && passed.kind==Gate.Solid;
+                float before=paint.Score;
+                int cut=paint.Evaluate(rig,Position,angle,passed,impact,impact ? canvas.cells : null);
+                wallPaint=impact && cut>0;
+                testImpact=false;
+                if(wallPaint)
+                {
+                    cutScore=before;
+                    mark=player;
+                    lastPaint=paint.Coating;
+                    canvas.RecordCut();
+                    paint.Fragments.BindWallSplat(material);
+                    motion.Impact(paint.CutPoint,before-paint.Score);
+                    regrowing=false;
+                    canvas.Draw(paint,rig,game.internalFlow,0,true);
+                }
+                pickup.Capture(paint,passed,cut,true);
+                clean=CleanPass.Qualifies(passed.kind,paint.Aligned);
+                gateTime-=passed.seconds;
+                if(++gateIndex==course.Length)
+                {
+                    gateIndex=startIndex=firstBend;
+                    ClearCrossing();
+                }
                 fitTimer=0;
             }
             var gate=course[gateIndex];
@@ -227,8 +304,10 @@ namespace Gellu
             }
             path.Step(dt,Position,movement,gate.bend*game.bendStrength);
             FlightPath.BindGate(material,opening,gate,Progress,game.bendStrength);
-            if(mode==PreviewView.Perspective)
-                path.Bind(material,game.flightCamera,size,course,gateIndex,Progress,game.bendStrength,firstBend);
+            canvas.BindGuide(opening,gate,Progress,paint.Aligned);
+            pickup.Bind(material,paint,gateTime,player);
+            path.Bind(material,game.flightCamera,size,course,gateIndex,Progress,game.bendStrength,startIndex,
+                  orthographic:mode==PreviewView.Orthographic);
         }
 
         internal RenderTexture Draw(GelluGame game,float dt,Vector3 angles,float zoom,int width,int height)
@@ -298,16 +377,19 @@ namespace Gellu
                 material.SetVectorArray("_Profiles",rig.profiles);
             }
             // BindCourse can advance the index on this frame.
-            game.obstacleMaterials.Bind(material,gateIndex,game.seed==0 ? 1 : game.seed);
+            var pass=flying && !Printing
+                ? CleanPass.Sample(course[gateIndex],gateTime,paint.Aligned,clean,game.flightCamera) : default;
+            game.obstacleMaterials.Bind(material,gateIndex,game.seed==0 ? 1 : game.seed,course,pass);
             if(flying || Printing)
                 game.tunnelLighting.Bind(material,course,gateIndex,Printing ? Gate.Finish : course[gateIndex].kind,
-                    game.seed==0 ? 1 : game.seed,lightTime,Progress,firstBend);
+                    game.seed==0 ? 1 : game.seed,lightTime,Progress,startIndex);
             dirty=false;
             material.SetFloat("_Preview",0);
             material.SetVector("_Player",player);
             material.SetVector("_Mark",mark);
             material.SetVector("_FX",new Vector4(paint.Fragments.Active?1:0,lastPaint,paint.Score,flying ? paint.Fit : 1));
-            material.SetVector("_Stage",new Vector4(flying && !Printing ? Progress : 1,paint.Coating,0,Printing ? 1 : 0));
+            material.SetVector("_Stage",new Vector4(flying && !Printing ? Progress : 1,paint.Coating,
+                flying && wallPaint && !Printing ? 1 : 0,Printing ? 1 : 0));
             var rotation=Matrix4x4.Rotate(Quaternion.Euler(angles));
             // Ease into the volumetric lighting over the first few degrees of tilt.
             float tilt=Mathf.SmoothStep(0,1,(1-rotation.m22)*60);

@@ -11,8 +11,10 @@ namespace Gellu
         [Range(0,2)] public float cornerShadow=1;
         [Tooltip("Intensity of the tunnel light, including reflections on the porcelain and Gellu.")]
         [Range(0,2)] public float brightness=1;
-        [Tooltip("Colored light on Gellu's wet skin, coats and loose paint in Perspective. Zero keeps the original studio light.")]
+        [Tooltip("Light from the four tunnel surfaces on Gellu and loose paint in Perspective. Zero restores studio lighting. One uses the walls alone. Higher values brighten them.")]
         [Range(0,2)] public float bodyReflection=1;
+        [Tooltip("Strength of the moving wall highlights on wet paint. Zero leaves the soft directional lighting.")]
+        [Range(0,2)] public float bodyGloss=1;
         [Tooltip("How far the color at a divider spreads along the tunnel.")]
         [Range(.2f,2.5f)] public float glowWidth=1;
         [Tooltip("How much tunnel color reflects onto the porcelain near its perimeter.")]
@@ -118,8 +120,10 @@ namespace Gellu
                     rim=Vector4.Lerp(from,to,Mathf.SmoothStep(0,1,Mathf.InverseLerp(-width,.5f*width,depth)));
                 }
             }
-            // Leave the warm ink visible under complementary blue light.
-            front.w=.65f*brightness*bodyReflection;
+            // Keep the lighting mode independent of exposure. Dimming the
+            // tunnel to black must not bring the two studio lights back.
+            front.w=bodyReflection;
+            rim.w=bodyGloss;
             field.SetVector(Body,front);
             field.SetVector(Rim,rim);
         }

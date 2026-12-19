@@ -58,6 +58,7 @@ namespace Gellu
         // Paint already committed to a repair should not flash as a new layer.
         public float VisiblePaint => Mathf.Max(0,reserve-Lost)/cells.Length;
         public float Fit { get; private set; }
+        public bool Aligned { get; private set; }
         public bool TouchingPickup { get; private set; }
 
         public Goop()
@@ -458,6 +459,8 @@ namespace Gellu
             if(splat is object && impact && hit>0) Upload(splat);
             if(impact && hit>0) ShapeCut(true);
             Fit=live==0 ? 0 : inside/(float)live;
+            // A sample can be inside the opening and still touch the glass.
+            Aligned=live>0 && inside==live && hit==0;
             return hit;
         }
 

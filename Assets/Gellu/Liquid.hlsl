@@ -10,7 +10,7 @@ float2 screenAxis(float2 v,float4 frame)
     return float2(dot(v,float2(frame.z,-frame.w)),dot(v,frame.wz));
 }
 
-// A curved surface reflects two narrow, stationary rectangular lights.
+// The studio and print use two stationary rectangular lights.
 float glint(float2 normal,float softness)
 {
     float2 q=float2(abs(normal.x),normal.y)-float2(.62,.38);
@@ -19,30 +19,17 @@ float glint(float2 normal,float softness)
     return 1-smoothstep(-softness,softness,max(edge.x,edge.y));
 }
 
-float4 _TunnelBody, _TunnelRim;
+float4 _TunnelBody, _TunnelRim; // incident colors, body reflection and gloss in w
 
-// The broad face picks up a little diffuse color. Steeper parts of the
-// skin reflect the surrounding cove, strongest on the side near a wall.
-// Use the moving surface normal in screen axes, independent of pose.
-float3 tunnelReflection(float3 c,float2 n,float rim)
+float wallMix()
 {
-    if(_Flight.x<=0 || _TunnelBody.w<=0) return c;
-    float facing=saturate(dot(n,n));
-    float side=smoothstep(.10,.94,facing);
-    float nearWall=saturate(.48+dot(n,_Player.xy*float2(.11,.19)));
-    float edge=saturate(.75*side+.66*rim);
-    float3 room=lerp(_TunnelBody.rgb,_TunnelRim.rgb,edge);
-    float wrap=.045+.095*saturate(.42-n.y)+edge*(.32+.25*nearWall);
-    float strength=_TunnelBody.w;
-    if(_Stage.w>0) strength*=1-smoothstep(0,.16,_PrintTime);
-    // Keep pigment in the reflection and reserve the sharp white glints
-    // for the key lights. A dark swatch contributes no light.
-    float peak=max(room.r,max(room.g,room.b));
-    float3 reflected=room*(.78+.22*c);
-    return c+min(strength*wrap,1.0)*(reflected-.77*peak*c);
+    if(_Flight.x<=0) return 0;
+    float amount=saturate(_TunnelBody.w);
+    if(_Stage.w>0) amount*=1-smoothstep(0,.16,_PrintTime);
+    return amount;
 }
 
-float3 enamel(float3 dye,float2 n,float rim,float tint,float softness)
+float3 studioEnamel(float3 dye,float2 n,float rim,float tint,float softness)
 {
     float light=saturate(.53+.53*n.y-.115*n.x+tint);
     float3 honey=lerp(dye*dye*.46,dye,light);
@@ -53,8 +40,83 @@ float3 enamel(float3 dye,float2 n,float rim,float tint,float softness)
     c=lerp(c,edge,rim*(.82+.17*n.y));
     float spread=length(float2(abs(n.x)-.6,n.y-.36));
     c+=.085*exp(-12*spread*spread);
-    c=tunnelReflection(c,n,rim);
     c=lerp(c,float3(1,1,.96),glint(n,softness)*.93);
+    return c;
+}
+
+// Evaluate four soft emitters in wall units. A finite luminous area
+// subtends more of the hemisphere at close range. The wrapped cosine
+// accounts for rays arriving across the width of each emitter.
+float3 wallEnamel(float3 dye,float2 slope,float rim,float tint,float softness,float2 p,float2 eyeRay)
+{
+    float3 n=normalize(float3(slope,sqrt(max(.025,1-dot(slope,slope)))));
+    float3 v=normalize(float3(-eyeRay,1));
+    // Keep free drops that stray outside the rounded section on its inside.
+    float2 center=clamp(p,-aperture+_TunnelParams.x,aperture-_TunnelParams.x);
+    float2 offset=p-center;
+    p=center+offset*min(1,(_TunnelParams.x-.01)*rsqrt(max(.0001,dot(offset,offset))));
+
+    // Right, ceiling, left, floor. Compute distances at the actual point
+    // on the skin so a reaching hand can be much brighter than the torso.
+    float4 gap=float4(aperture-p,aperture+p);
+    float4 area=rcp(1+gap*gap*.085);
+    float4 cosine=saturate(float4(n.xy,-n.xy)+.21*n.z);
+    float side=wallFacing(p.y/aperture.y,smoothstep(.45,1,-p.y/aperture.y));
+    float4 emission=float4(side,wallFacing(1,0),side,wallFacing(-1,1));
+    float direct=dot(area*cosine,emission)*wallVisibility(p);
+    float power=_TunnelParams.y*max(1,_TunnelBody.w);
+    float3 room=_TunnelBody.rgb*power;
+    float peak=max(room.r,max(room.g,room.b));
+
+    // Leave some light in the volume of the paint. Only the illuminated
+    // side gets the strong colored scatter through the thinner wet edge.
+    float facing=saturate(dot(n,v));
+    float3 pigment=lerp(.38*dye*dye,dye,saturate(.20+.39*n.z+tint));
+    float3 c=pigment*(.44+.30*peak)+dye*(.39*peak+.58*room)*direct;
+    float3 edge=lerp(room,_TunnelRim.rgb*power,saturate(.8*rim+.7*(1-facing)));
+    c+=direct*(.20+.42*rim+.24*(1-facing))*edge*(.68+.32*dye);
+
+    // Trace the mirror direction to the same rounded walls as the camera.
+    // Model a broad luminous patch with a tighter core on each surface.
+    // The reflected patch grows in angular size as the skin moves closer.
+    float3 r=reflect(-v,n);
+    float3 origin=float3(p,0);
+    float3 hit=wallExit(origin,origin+24*r);
+    float distanceToWall=length(hit-origin);
+    float vertical=hit.y/aperture.y;
+    float along=hit.x/aperture.x*vertical;
+    float depth=(hit.z-1.18)/(.35+softness*distanceToWall);
+    // The soft part wraps through the play plane and around the corner.
+    // This keeps the nearer wall visible in the reflection at close range.
+    float broad=hit.z/(1.32+.095*distanceToWall);
+    float core=exp(-depth*depth)*(.24+.76*exp(-5.8*along*along));
+    float patch=core+.23*exp(-broad*broad-.55*along*along);
+    float light=wallFacing(vertical,smoothstep(.45,1,-vertical))*wallVisibility(hit.xy);
+    float gloss=_TunnelRim.w*light*patch*(.46+1.25/(1+.10*distanceToWall*distanceToWall));
+    float3 reflected=lerp(room,_TunnelRim.rgb*power,smoothstep(-.52,.52,-r.z));
+    // The mirror ray uses positive Z toward the eye, opposite the course.
+    [branch] if(_PassMotion.w>0)
+        c+=passWave(-hit.z)*(_TunnelRim.w*light*(.17+.32*(1-facing))/(1+.035*distanceToWall*distanceToWall));
+    // Compress the peak as a unit to keep the color of a close reflection.
+    float hot=max(reflected.r,max(reflected.g,reflected.b));
+    return c+gloss/(1+.60*gloss*hot)*(1.23*reflected+.36*hot-.62*c*hot);
+}
+
+float3 enamel(float3 dye,float2 n,float rim,float tint,float softness,float2 projected,float scale,float studioTilt)
+{
+    float mixLight=wallMix();
+    float3 c=0;
+    [branch] if(mixLight<1)
+    {
+        float2 tilted=n+projected*_Flight.x*studioTilt;
+        tilted*=rsqrt(max(1,dot(tilted,tilted)));
+        c=studioEnamel(dye,tilted,rim,tint,softness);
+    }
+    [branch] if(mixLight>0)
+    {
+        float3 walls=wallEnamel(dye,n,rim,tint,softness,projected/scale,projected*_Flight.x);
+        c=lerp(c,walls,mixLight);
+    }
     return c;
 }
 
@@ -79,12 +141,9 @@ float3 rollingPaint(float2 q)
     return relief;
 }
 
-float2 wavePoint(float2 local,out float2 wave,out float2 stream,out float swell)
+float2 waveSurface(float2 local,float time,float bounce,float2 wind,out float2 wave,out float2 stream,out float swell)
 {
-    float time=_Liquid.x;
-    float bounce=_Liquid.y;
     float strength=_Liquid.z;
-    float2 wind=_Wind.xy;
     float radius=length(local);
     // Travelling bulges, with slower currents under the skin. Air flows away
     // from the centre in the camera projection, biased by lateral movement.
@@ -94,6 +153,11 @@ float2 wavePoint(float2 local,out float2 wave,out float2 stream,out float swell)
     float2 q=local+strength*(.016*wave-.012*local*swell+.03*wind*radius);
     q+=bounce*(float2(-.32,.36)*local+.145*wave);
     return q;
+}
+
+float2 wavePoint(float2 local,out float2 wave,out float2 stream,out float swell)
+{
+    return waveSurface(local,_Liquid.x,_Liquid.y,_Wind.xy,wave,stream,swell);
 }
 
 float paintDistance(float4 data)
@@ -108,8 +172,13 @@ float paintDistance(float4 data)
 
 // An opaque course and an isolated title performer share this exact surface.
 // The fourth channel carries coverage when drawing into a transparent target.
-float4 skinOver(float4 bg,float2 local,float4 torn,float tornColor,float aa,float3 tubeLight)
+float4 skinOver(float4 bg,float2 local,float4 torn,float tornColor,float aa,float3 tubeLight,float4 glass)
 {
+    // The pressure pulse reaches the extremities after the chest. Deform
+    // only the surface lookup, leaving the pose, cut and pickup tests alone.
+    float2 projected=_Player.xy+screenAxis(local,_Player);
+    float stretch=lerp(_PassMotion.x,_PassMotion.y,smoothstep(.38,1.75,length(local)));
+    local/=1+stretch;
     float time=_Liquid.x, strength=_Liquid.z, swell;
     float2 wave,stream,wind=_Wind.xy;
     float2 q=wavePoint(local,wave,stream,swell);
@@ -222,10 +291,9 @@ float4 skinOver(float4 bg,float2 local,float4 torn,float tornColor,float aa,floa
         normal=lerp(normal,bud.xy,max(budMix,lift));
         normal+=strength*(.058*wave+.043*sin(local*9+wave.yx+time)+.095*wind);
         normal=screenAxis(normal,_Player);
-        // See a little farther around the paint when Gellu is off axis.
-        // Change the viewing direction for the reflection, never coverage.
-        float2 eyeRay=(_Player.xy+screenAxis(local,_Player))*_Flight.x;
-        normal+=eyeRay*(.36*sqrt(saturate(1-dot(normal,normal))));
+        // Only the studio uses the old off-axis approximation. The wall
+        // reflection has its own view ray and needs the unshifted normal.
+        float studioTilt=.36*(1-strand)*sqrt(saturate(1-dot(normal,normal)));
         normal=lerp(normal,torn.xy,strand);
         normal*=rsqrt(max(1,dot(normal,normal)));
         float pool=sin(stream.y*4.5+wave.x*.72+time*1.65)+.66*sin(stream.x*5.1-wave.y-time*1.3);
@@ -234,6 +302,8 @@ float4 skinOver(float4 bg,float2 local,float4 torn,float tornColor,float aa,floa
         rim=lerp(rim,saturate(dot(normal,normal)),strand*_Tear.y);
         float transfer=max(budMix,lift);
         rest=lerp(rest-.055*dip.yz-.12*pressure.yz-transport,source.xy,transfer);
+        // Advect the existing pigment briefly as the two regions catch up.
+        rest+=(_PassMotion.x-_PassMotion.y)*float2(rest.y,-rest.x)*.86;
         float pigment=pigmentAt(rest);
         coating=lerp(coating,ink(incoming.z),incoming.w);
         coating=lerp(coating,paint(source.z,_Stage.y),transfer);
@@ -242,25 +312,21 @@ float4 skinOver(float4 bg,float2 local,float4 torn,float tornColor,float aa,floa
         float tint=(strength*pool*.105+roll*(relief.z-.42)*.17+.045*dip.w+.075*pressure.w)
                     *(1-transfer)*(1-strand);
         tint+=_Roll.z*.118*lerp(pigment,tornColor,strand)+pickup.w*(1-strand);
-        float3 c=enamel(dye,normal,rim,tint,.029+aa*3.6);
-        c=coatLight(c,lip,screenAxis(lip.xy,_Player));
+        float3 c=enamel(dye,normal,rim,tint,.029+aa*3.6,projected,1,studioTilt);
+        // In the tunnel the lip slope already steers the highlight.
+        c=lerp(coatLight(c,lip,screenAxis(lip.xy,_Player)),c*(1-.035*lip.z),wallMix());
         if(_Stage.w>0) c=lerp(c,bg.rgb,smoothstep(.08,.74,squeeze));
         // Let a passing tube catch the curved wet edge without tinting
         // the whole figure or changing the cut silhouette.
         float grazing=.36*rim+.22*dot(normal,normal);
         c+=grazing*(tubeLight-.32*c*max(tubeLight.r,max(tubeLight.g,tubeLight.b)));
         c+=.014*(hash21(floor(local*315))-.5);
-        bg=lerp(bg,float4(c,1),1-smoothstep(-aa,aa,dist));
+        bg=lerp(bg,float4(throughGlass(c,glass),1),1-smoothstep(-aa,aa,dist));
     }
     return bg;
 }
 
-float3 skin(float3 bg,float2 local,float4 torn,float tornColor,float aa,float3 tubeLight)
-{
-    return skinOver(float4(bg,1),local,torn,tornColor,aa,tubeLight).rgb;
-}
-
-float3 drawLiquid(float3 bg,float2 p,float aa,float3 tubeLight)
+float3 drawLiquid(float3 bg,float2 p,float aa,float3 tubeLight,float4 glass)
 {
     float2 local=localPoint(p,_Player);
     float4 torn=float4(0,0,0,1);
@@ -271,15 +337,15 @@ float3 drawLiquid(float3 bg,float2 p,float aa,float3 tubeLight)
         torn=cutSurface(p,float3x3(1,0,0,0,1,0,0,0,1),dye);
         if((_Tear.x>.254 && _Tear.w==0) || !inBody)
         {
-            bg=drawCut(bg,torn,dye,aa);
+            bg=drawCut(bg,torn,dye,aa,p,glass);
             torn.w=1;
         }
     }
-    [branch] if(inBody) bg=skin(bg,local,torn,dye,aa,tubeLight);
-    return drawDrops(bg,p,aa,float3x3(1,0,0,0,1,0,0,0,1));
+    [branch] if(inBody) bg=skinOver(float4(bg,1),local,torn,dye,aa,tubeLight,glass).rgb;
+    return drawDrops(bg,p,aa,float3x3(1,0,0,0,1,0,0,0,1),glass);
 }
 
 float3 drawLiquid(float3 bg,float2 p,float aa)
 {
-    return drawLiquid(bg,p,aa,0);
+    return drawLiquid(bg,p,aa,0,clearRay);
 }

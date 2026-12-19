@@ -18,6 +18,7 @@ namespace Gellu
         int heightRevision;
         FinalPrint print;
         PrintDistance printDistance;
+        GateGuide guide;
 
         static Texture2D Map(int size) => new Texture2D(size,size,TextureFormat.RGBA32,false,true)
             {wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear,hideFlags=HideFlags.HideAndDontSave};
@@ -37,6 +38,14 @@ namespace Gellu
             field.SetTexture("_PressureMap",pressure);
             field.SetTexture("_Sections",sections);
             field.SetFloat("_AtlasScale",1/Goop.Span);
+        }
+
+        // Bind after FlightPath sets the opening for the current gate.
+        public void BindGuide(Silhouette opening,Target gate,float progress,bool aligned,float practiceTime=-1)
+        {
+            if(gate.kind>=Gate.Pickup) return;
+            guide??=new GateGuide();
+            guide.Bind(field,opening,gate,progress,aligned,practiceTime);
         }
 
         public void CapturePrint(Goop goop,Vector4 player,int seed,Vector2 flow=default)
@@ -139,6 +148,7 @@ namespace Gellu
             Release(pressure);
             Release(sections);
             Release(printDistance?.map);
+            Release(guide?.map);
             Release(film);
             Release(horizontal);
             Release(body);

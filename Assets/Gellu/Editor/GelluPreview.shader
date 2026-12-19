@@ -3,6 +3,7 @@ Shader "Hidden/Gellu/Studio"
     Properties
     {
         [HideInInspector] _MainTex ("Cell atlas", 2D) = "black" {}
+        [HideInInspector] _GuideMap ("Dashed opening distance", 2D) = "black" {}
         [HideInInspector] _FilmHeight ("Wet relief in wall space", 2D) = "black" {}
         [HideInInspector] _PrintDistance ("Impact distance", 2D) = "white" {}
         [HideInInspector] _GelluType ("Finish lettering distance", 2D) = "white" {}
@@ -23,6 +24,7 @@ Shader "Hidden/Gellu/Studio"
             #include "UnityCG.cginc"
             #include "../LiquidField.hlsl"
             #include "../CourseView.hlsl"
+            #include "../SplatSignature.hlsl"
             float4x4 _StudioRotation;
             float4 _View;
             #include "../StudioVolume.hlsl"
@@ -31,7 +33,13 @@ Shader "Hidden/Gellu/Studio"
             {
                 float2 p=(i.uv*2-1)*_View.xy;
                 float aa=max(.002,fwidth(p.y)*.75);
-                [branch] if(_View.w>0) return drawCourse(p,aa);
+                [branch] if(_View.w>0)
+                {
+                    float4 result=drawCourse(p,aa);
+                    [branch] if(_Stage.w>0 && _Signing.w>0)
+                        result.rgb=signWall(result.rgb,p,aa);
+                    return result;
+                }
                 float3 bg=float3(.021,.024,.030);
                 float3 volume=0;
                 [branch] if(_View.z>0)

@@ -4,6 +4,7 @@ Shader "Gellu/Field"
     Properties
     {
         [HideInInspector] _MainTex ("Cell atlas", 2D) = "black" {}
+        [HideInInspector] _GuideMap ("Dashed opening distance", 2D) = "black" {}
         [HideInInspector] _FilmHeight ("Wet relief in wall space", 2D) = "black" {}
         [HideInInspector] _PrintDistance ("Impact distance", 2D) = "white" {}
         [HideInInspector] _GelluType ("Finish lettering distance", 2D) = "white" {}
@@ -36,12 +37,16 @@ Shader "Gellu/Field"
             // Gellu fragment
             #include "LiquidField.hlsl"
             #include "CourseView.hlsl"
+            #include "SplatSignature.hlsl"
             float4 Frag(Varyings i) : SV_Target
             {
                 float2 p=i.pointXZ;
                 float aa=max(.002,fwidth(p.y)*.75);
                 [branch] if(_Preview>0) return float4(drawLiquid(float3(.021,.024,.030),p,aa),1);
-                return drawCourse(p,aa);
+                float4 result=drawCourse(p,aa);
+                [branch] if(_Stage.w>0 && _Signing.w>0)
+                    result.rgb=signWall(result.rgb,p,aa);
+                return result;
             }
             ENDHLSL
         }

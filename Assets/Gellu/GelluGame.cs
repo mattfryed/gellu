@@ -7,6 +7,7 @@ namespace Gellu
     {
         public Shader fieldShader;
         public TiltInput input=new TiltInput();
+        public SplatSettings highScores=new SplatSettings();
         public bool showPose=true;
         public FlightCamera flightCamera=new FlightCamera();
         public TunnelLighting tunnelLighting=new TunnelLighting();
@@ -51,15 +52,18 @@ namespace Gellu
         GameObject surface;
         Light generatedFinishLight;
         TitleScreen title;
+        SplatSession splats;
+        bool offerFitTest;
         float titleTime;
         bool joining;
         LiquidCanvas canvas;
         readonly BodyMotion bodyMotion=new BodyMotion();
         readonly FlightPath path=new FlightPath();
+        PickupCrossing pickup;
         Vector2 position, movement;
         float rotation, clock, lightTime, change, chordTime, regrowDelay, lastPaint, sampleTimer;
         int index, runSeed;
-        bool armed, dirty, captured, resuming, paintOnGate;
+        bool armed, dirty, captured, resuming, paintOnGate, cleanPass;
         float messageTime, scoreChange;
         Vector4 mark;
         Target[] run;
@@ -86,6 +90,8 @@ namespace Gellu
             surface.transform.rotation=Quaternion.Euler(90,0,0);
             surface.GetComponent<MeshRenderer>().sharedMaterial=field;
             title=new TitleScreen(surface);
+            offerFitTest=practice;
+            splats=new SplatSession(highScores);
             canvas=new LiquidCanvas(field);
             goop=new Goop();
             ApplyShape();
@@ -140,15 +146,29 @@ namespace Gellu
         }
 #endif
 
+        public void ReloadScores() => splats?.Reload();
+
+        void ReturnToTitle()
+        {
+            Release();
+            joining=resuming=false;
+            practice=offerFitTest;
+            phase=Phase.Ready;
+            titleTime=0;
+            title??=new TitleScreen(surface);
+            ResetRun();
+        }
+
         void ResetRun()
         {
-            runSeed=seed==0 ? System.Environment.TickCount : seed;
+            runSeed=splats.BeginRun(startingGoop,seed);
             run=Course.Create(runSeed);
             goop.Reset(startingGoop);
             liquid.Reset();
             index=0;
             lightTime=clock=change=rotation=regrowDelay=sampleTimer=chordTime=messageTime=0;
-            armed=paintOnGate=false;
+            armed=paintOnGate=cleanPass=false;
+            pickup=default;
             bodyMotion.Reset();
             path.Reset();
             position=movement=default;
@@ -204,22 +224,35 @@ namespace Gellu
             if(phase==Phase.Ready || Done)
             {
                 clock+=dt;
-                input.Read(dt,false,false);
-                if(input.AnyClick && clock>.25f)
+                if(Done)
                 {
-                    joining=ShowingTitle;
-                    if(Done || (!resuming && practice && input.StartCourse))
-                    {
-                        practice=false;
-                        ResetRun();
-                    }
-                    resuming=false;
-                    captured=true;
-                    Cursor.lockState=CursorLockMode.Locked;
-                    Cursor.visible=false;
-                    phase=Phase.Calibrating;
-                    clock=0;
+                    var action=splats.AdvanceResult(dt,input);
+                    if(action==SplatSession.Action.ReturnToTitle) { ReturnToTitle(); return; }
+                    if(action!=SplatSession.Action.Retry) return;
                 }
+                else
+                {
+                    if(!resuming)
+                    {
+                        bool wasAttracting=splats.Attracting;
+                        splats.AdvanceTitle(dt);
+                        if(wasAttracting && !splats.Attracting) titleTime=0;
+                    }
+                    input.Read(dt,false,false);
+                    if(!input.AnyClick || clock<=.25f) return;
+                }
+                joining=ShowingTitle;
+                if(!resuming)
+                {
+                    if(Done || input.StartCourse) practice=false;
+                    ResetRun();
+                }
+                resuming=false;
+                captured=true;
+                Cursor.lockState=CursorLockMode.Locked;
+                Cursor.visible=false;
+                phase=Phase.Calibrating;
+                clock=0;
                 return;
             }
 
@@ -238,7 +271,7 @@ namespace Gellu
                 return;
             }
 
-            input.Read(dt,false,false);
+            input.Read(dt,false,false,rotation);
             if(!input.Both) { armed=true; chordTime=0; }
             if(input.Both && armed) chordTime+=dt;
             if(chordTime>.85f || input.ToggleCourse)
@@ -274,9 +307,8 @@ namespace Gellu
                 goop.Evaluate(rig,position,rotation,Current);
                 sampleTimer=.065f;
             }
-            if(practice) return;
             clock+=dt;
-            if(clock>=Current.seconds) Cross();
+            if(!practice && clock>=Current.seconds) Cross();
         }
 
         void Cross()
@@ -290,27 +322,33 @@ namespace Gellu
                 canvas.Draw(goop,rig,internalFlow,0,dirty);
                 canvas.CapturePrint(goop,Frame(position,rotation),runSeed,liquid.Flow);
                 phase=Phase.Print;
+                splats.Finish(goop.Score,.45f+FinalPrint.ReleaseInterval*goop.VisiblePaint);
                 return;
             }
             float before=goop.Score;
             float paint=goop.Coating;
             int cut=goop.Evaluate(rig,position,rotation,gate,true,canvas.cells);
             paintOnGate=cut>0;
-            if(gate.kind==Gate.Pickup && goop.TouchingPickup) goop.Collect(17,true);
-            if((gate.kind==Gate.Outline || gate.kind==Gate.Echo) &&
-                goop.TouchingPickup && cut==0 && goop.Fit>.999f) goop.Collect(6,true);
+            cleanPass=CleanPass.Qualifies(gate.kind,goop.Aligned);
+            int award=pickup.Capture(goop,gate,cut);
+            if(award>0) goop.Collect(award,true);
             if(cut>0)
             {
                 mark=Frame(position,rotation);
                 lastPaint=paint;
                 canvas.RecordCut();
+                if(gate.kind==Gate.Solid) goop.Fragments.BindWallSplat(field);
                 liquid.Impact(goop.CutPoint,before-goop.Score);
                 dirty=true;
                 regrowDelay=.28f;
             }
             scoreChange=goop.Score-before;
             messageTime=Mathf.Abs(scoreChange)>.01f ? .75f : 0;
-            if(goop.Score<.01f) phase=Phase.Empty;
+            if(goop.Score<.01f)
+            {
+                phase=Phase.Empty;
+                splats.Finish(0,0);
+            }
             else index++;
             sampleTimer=0;
         }
@@ -330,6 +368,7 @@ namespace Gellu
             {
                 if(ShowingTitle)
                 {
+                    if(splats.Attracting && !joining) return;
                     title.Draw(this,rig,titleTime,joining ? clock : 0,view.aspect,goop.Coating,dt);
                     if(!joining) return;
                 }
@@ -350,23 +389,37 @@ namespace Gellu
             // The tunnel opens behind the expanding pool before the two
             // silhouettes align. Keep the live body out of that overlap.
             liquid.Bind(field,baseInk,surfaceFlow,bounce,!Done && (!joining || clock>=.905f));
-            obstacleMaterials.Bind(field,index,runSeed);
             field.SetFloat("_Preview",Previewing ? 1 : 0);
             var gate=Current;
+            // At contact Evaluate still describes the preceding gate until
+            // the first sample of the new opening.
+            bool aligned=playing && sampleTimer>0 && goop.Aligned;
+            var pass=playing && !practice ? CleanPass.Sample(gate,clock,aligned,cleanPass,flightCamera) : default;
+            obstacleMaterials.Bind(field,index,runSeed,practice ? null : run,pass);
+            var player=Frame(position,rotation);
+            pickup.Bind(field,goop,clock,player);
             tunnelLighting.Bind(field,practice ? null : run,index,gate.kind,runSeed,lightTime,Progress);
-            field.SetVector("_Player",Frame(position,rotation));
+            field.SetVector("_Player",player);
             FlightPath.BindGate(field,goop.hole,gate,Progress,bendStrength);
+            if(!Previewing)
+            {
+                canvas.BindGuide(goop.hole,gate,Progress,aligned,practice ? (playing ? clock : 0) : -1);
+            }
             // Track motion in both modes so a mid-turn switch stays in phase.
             if(playing) path.Step(dt,position,movement,gate.bend*bendStrength);
-            if(Perspective)
+            if(!Previewing)
                 path.Bind(field,flightCamera,FlightCamera.HalfHeight(view.aspect),
-                    practice || (!playing && !joining) ? null : run,index,Progress,bendStrength);
+                    practice || (!playing && !joining) ? null : run,index,Progress,bendStrength,orthographic:!Perspective);
             else field.SetVector("_Flight",Vector4.zero);
             field.SetVector("_Mark",mark);
             field.SetVector("_FX",new Vector4(goop.Fragments.Active?1:0,lastPaint,goop.Score,goop.Fit));
             field.SetVector("_Stage",new Vector4(Progress,goop.Coating,paintOnGate ? 1 : 0,phase==Phase.Print?1:0));
             FinishLighting.Bind(field,finishLight,finishLightRadius,finishLightFill);
-            if(phase==Phase.Print) canvas.DrawPrintHeight(clock,goopLayers.finalSplatSpread,EditRevision);
+            if(phase==Phase.Print)
+            {
+                canvas.DrawPrintHeight(clock,goopLayers.finalSplatSpread,EditRevision);
+                splats.BindWall(view,surface.transform,field,this,clock);
+            }
         }
 
         void OnGUI()
@@ -375,9 +428,16 @@ namespace Gellu
             if(Event.current.type!=EventType.Repaint || goop==null) return;
             float w=Screen.width, h=Screen.height;
             float s=Mathf.Min(w/1280,h/720);
+            var area=new Rect(0,0,w,h);
             if(ShowingTitle && title!=null)
             {
-                title.Prompts(input,practice,joining,s);
+                if(splats.Attracting && !joining) splats.DrawAttract(area,practice);
+                else title.Prompts(input,practice,joining,s);
+                return;
+            }
+            if(Done && (splats.Placed || splats.Qualified))
+            {
+                splats.DrawResult(area,this,goop.VisiblePaint);
                 return;
             }
             label??=new GUIStyle(GUI.skin.label){fontStyle=FontStyle.Bold,clipping=TextClipping.Clip};
@@ -410,9 +470,10 @@ namespace Gellu
                 phase==Phase.Calibrating ? "HOLD STILL    /    CALIBRATING" :
                 Done ? "CLICK EITHER BUTTON TO PLAY AGAIN" :
                 input.Saturated ? "NEUTRAL NEAR LIMIT    /    LOWER THE BOX AND HOLD BOTH TO RECALIBRATE" :
-                practice ? (input.swapButtons ? "RIGHT   POSE     /     LEFT   TURN     /     HOLD BOTH TO START" :
-                    "LEFT   POSE     /     RIGHT   TURN     /     HOLD BOTH TO START") :
-                "BLUE   POSE     /     HOLD RED   TURN     /     HOLD BOTH   FIT TEST";
+                input.Both ? (practice ? "HOLD BOTH TO START THE COURSE" : "HOLD BOTH FOR FIT TEST") :
+                input.Turning ? "TILT SIDEWAYS TO TURN    /    RELEASE TO LOCK" :
+                practice ? "TAP EITHER TO POSE    /    HOLD + TILT TO TURN    /    BOTH TO START" :
+                "TAP EITHER TO POSE    /    HOLD + TILT TO TURN    /    BOTH FOR FIT TEST";
             Text(0,h-44*s,w,help,15,TextAnchor.MiddleCenter,Color.white);
             if(phase==Phase.Play && showPose)
             {
@@ -428,12 +489,14 @@ namespace Gellu
             if(phase==Phase.Empty || (phase==Phase.Print && clock>.45f+FinalPrint.ReleaseInterval*goop.VisiblePaint))
             {
                 Bar(h*.15f-26*s,52*s,w,dark);
-                Text(0,h*.15f-21*s,w,phase==Phase.Empty ? "OUT OF GOOP" : $"FINAL PRINT     /     {goop.Score:000.0}",28,TextAnchor.MiddleCenter,Color.white);
+                Text(0,h*.15f-21*s,w,phase==Phase.Empty ? "OUT OF GOOP" : $"FINAL SPLAT     /     {goop.Score:000.0}",28,TextAnchor.MiddleCenter,Color.white);
             }
+            if(phase==Phase.Print) splats.DrawResult(area,this,goop.VisiblePaint);
         }
 
         void OnApplicationFocus(bool focus)
         {
+            if(!focus) splats?.Initials?.Suspend();
             if(!focus && captured)
             {
                 Release();
@@ -442,6 +505,9 @@ namespace Gellu
                 {
                     joining=false;
                     resuming=true;
+                    pickup=default;
+                    paintOnGate=false;
+                    cleanPass=false;
                     phase=Phase.Ready;
                     bodyMotion.Reset();
                     movement=default;
@@ -462,6 +528,7 @@ namespace Gellu
         {
             if(generatedFinishLight) Destroy(generatedFinishLight.gameObject);
             title?.Release();
+            splats?.Dispose();
             Destroy(surface);
             Destroy(field);
             canvas?.Dispose();

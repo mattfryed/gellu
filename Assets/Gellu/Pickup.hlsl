@@ -79,15 +79,25 @@ float3 pickupSurface(float3 p,float3 gradient,float3 eye,float4 traits,float sec
     return color*(1-.26*valley);
 }
 
-float3 drawPickup(float3 bg,float2 p,float2 local,float2 center,float2 axis,
-                  int kind,float pixel,float depth,int slot)
+// Project each lobe onto the plane perpendicular to this ray. The signed
+// outline survives on both sides of a tangent, unlike a surface hit alone.
+float pickupOutline(float d,float3 pos,float3 ray,float radius,float width)
+{
+    float e=length(pos-ray*dot(pos,ray))-radius;
+    float h=max(0,width-abs(d-e));
+    return min(d,e)-.25*h*h/width;
+}
+
+float4 pickupRay(float2 p,float2 local,float2 center,float2 axis,
+                 int kind,float pixel,float depth,int slot,float blur)
 {
     // Small bonuses nest inside the tubes. The larger standalone pickup
     // has the same bright center. Reject the rest of the screen up front.
     float size=(kind==3 ? .435 : .287)*_PickupLook.x;
     float2 q=(local-center)/size;
     float aa=pixel/size;
-    [branch] if(dot(q,q)>4 || depth>=4) return bg;
+    float spread=blur/size;
+    [branch] if(dot(q,q)>(2+spread)*(2+spread) || depth>=4) return clearRay;
 
     // Different strides spread adjacent pickups across travel, tempo,
     // ink direction and phase. The absolute gate survives a slot change.
@@ -115,6 +125,32 @@ float3 drawPickup(float3 bg,float2 p,float2 local,float2 center,float2 axis,
     float3 base=float3(.26+.14*wave.w,-.555+.10*wave.x,-.04);
     float3 left=float3(-.47+.09*wave.y,-.21+.14*wave.z,.21+.09*wave.x);
     float3 bead=float3(-.31+.13*wave.z,.39+.10*wave.w,.47+.14*wave.y);
+
+    // The lens spreads the silhouette as well as the ink and highlights.
+    // Once defocused, use a single projected footprint instead of tracing
+    // the volume for every tap of a blur kernel close to the camera.
+    float4 soft=clearRay;
+    float defocus=smoothstep(0,.38,spread);
+    [branch] if(spread>0)
+    {
+        float3 radial=pos-ray*dot(pos,ray);
+        float d=length(radial)-.56;
+        d=pickupOutline(d,pos-top,ray,.433-.038*wave.x,.30);
+        d=pickupOutline(d,pos-side,ray,.383-.045*wave.y,.23);
+        d=pickupOutline(d,pos-base,ray,.367+.038*wave.x,.25);
+        d=pickupOutline(d,pos-left,ray,.477+.045*wave.y,.275);
+        d=pickupOutline(d,pos-bead,ray,.275+.026*wave.w,.185);
+        float footprint=sqrt(aa*aa+.52*spread*spread);
+        float density=rcp(1+.55*footprint*footprint);
+        float mask=density*(1-smoothstep(-footprint,footprint,d));
+        float2 uv=localPoint(radial.xy,float4(0,0,pickupAxis(6.283185*traits.z)));
+        float3 inkColor=pickupPigment(.50+dot(uv,float2(.22,-.365))*density);
+        float3 mean=(_BaseInk.rgb+_Ink1.rgb+_Ink2.rgb+_Ink3.rgb+_Ink4.rgb)*.20;
+        float3 diffuse=lerp(mean,inkColor,density)+.08;
+        soft=float4(diffuse*mask,1-mask);
+        if(defocus>=1) return soft;
+    }
+
     float best=10;
     float3 normal=0,hit=0;
     [loop] for(int i=0;i<36;i++)
@@ -138,8 +174,21 @@ float3 drawPickup(float3 bg,float2 p,float2 local,float2 center,float2 axis,
         pos+=ray*stride;
     }
     float coverage=(1-smoothstep(.001,.001+aa*1.3,best))*(1-smoothstep(2.8,4,depth));
-    [branch] if(coverage<=0) return bg;
+    [branch] if(coverage<=0) return lerp(clearRay,soft,defocus);
     float3 color=pickupSurface(hit,normal,-ray,traits,seconds);
-    if(_Flight.x>0) color=throughAir(color,_TunnelColors[slot].rgb,depth*_TunnelRange.x);
-    return lerp(bg,color,coverage);
+    if(_Flight.x>0 && depth>0) color=throughAir(color,_TunnelColors[max(slot,0)].rgb,depth*_TunnelRange.x);
+    return lerp(float4(color*coverage,1-coverage),soft,defocus);
+}
+
+float3 drawPickup(float3 bg,float2 p,float2 local,float2 center,float2 axis,
+                  int kind,float pixel,float depth,int slot)
+{
+    return throughGlass(bg,pickupRay(p,local,center,axis,kind,pixel,depth,slot,0));
+}
+
+// The previous gate's identity keeps its ink, sway and lobes continuous
+// through the crossing. The caller fades the outgoing plane as a whole.
+float4 passingPickup(float2 p,float2 local,float2 center,float2 axis,int kind,float pixel,float blur)
+{
+    return pickupRay(p,local,center,axis,kind,pixel,0,-1,blur);
 }

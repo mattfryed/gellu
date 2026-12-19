@@ -69,6 +69,9 @@ namespace Gellu
         readonly float[] arrival;
         readonly int[] order;
         int rankedTier, pickupCell, previewIndex;
+        // Capture this separately at crossing. The next fit sample immediately
+        // starts looking for the next pickup, even during absorption.
+        internal int PickupCell => pickupCell;
         float rankedThrough;
         bool newContact;
         float coatFrom,coatTo,coatTime,wait;
